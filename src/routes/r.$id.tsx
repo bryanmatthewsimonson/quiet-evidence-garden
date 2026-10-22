@@ -1,0 +1,137 @@
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { ArrowLeft, BadgeCheck, Download, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { useVault } from "@/lib/receipts/vault";
+import { CATEGORIES } from "@/lib/receipts/types";
+import { sha256Hex, fromB64 } from "@/lib/receipts/crypto";
+import { download, safeName } from "@/lib/receipts/export";
+import { SyncBadge } from "@/components/receipts/SyncBadge";
+
+export const Route = createFileRoute("/r/$id")({
+  head: () => ({
+    meta: [
+      { title: "Receipt — Receipts" },
+      { name: "description", content: "A private, encrypted evidence item with its integrity proofs." },
+      { property: "og:title", content: "Receipt — Receipts" },
+      { property: "og:description", content: "Encrypted evidence with fingerprint and timestamp proof." },
+      { property: "og:type", content: "article" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: Detail,
+});
+
+function Detail() {
+  const { id } = Route.useParams();
+  const v = useVault();
+  const nav = useNavigate();
+  const r = v.receipts.find((x) => x.id === id);
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [url, setUrl] = useState<string>("");
+  const [verified, setVerified] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!r) return;
+    let u = "";
+    (async () => {
+      const b = await v.getFile(r);
+      setBytes(b);
+      if (!b) return setVerified(false);
+      setVerified((await sha256Hex(b)) === r.sha256);
+      u = URL.createObjectURL(new Blob([b as BlobPart], { type: r.file.type }));
+      setUrl(u);
+    })();
+    return () => { if (u) URL.revokeObjectURL(u); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [r?.id]);
+
+  if (!r)
+    return (
+      <main className="mx-auto max-w-xl px-5 py-20 text-center">
+        <p className="text-muted-foreground">This receipt isn't here.</p>
+        <Button asChild className="mt-4" variant="secondary"><Link to="/">Back to library</Link></Button>
+      </main>
+    );
+
+  const signed = r.signedEvent ? JSON.parse(r.signedEvent) : null;
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-8">
+      <Link to="/" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+        <ArrowLeft className="h-4 w-4" /> Library
+      </Link>
+      <div className="mt-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-3xl">{r.title}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {new Date(r.incidentAt).toLocaleString()} · {CATEGORIES.find((c) => c.value === r.category)?.label}
+            {r.people.length > 0 && ` · ${r.people.join(", ")}`}
+          </p>
+        </div>
+        <SyncBadge r={r} syncing={v.syncing.has(r.id)} />
+      </div>
+
+      <div className="mt-6 overflow-hidden rounded-md border bg-card">
+        {!bytes && verified === null && <p className="p-6 text-sm text-muted-foreground">Decrypting…</p>}
+        {url && r.kind === "image" && <img src={url} alt={r.title} className="w-full" />}
+        {url && r.kind === "video" && <video src={url} controls className="w-full" />}
+        {url && r.kind === "audio" && <audio src={url} controls className="w-full p-4" />}
+        {r.text && (r.kind === "text" || r.kind === "email") && (
+          <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap p-4 text-sm">{r.text}</pre>
+        )}
+        {url && r.kind === "file" && <p className="p-4 text-sm">{r.file.name}</p>}
+      </div>
+
+      {r.notes && (
+        <section className="mt-6">
+          <h2 className="text-lg">In my words</h2>
+          <p className="mt-2 whitespace-pre-wrap text-sm">{r.notes}</p>
+        </section>
+      )}
+
+      <section className="mt-8 rounded-md border p-4">
+        <h2 className="text-lg">Proof</h2>
+        <div className="mt-3 flex items-center gap-2 text-sm">
+          {verified ? (
+            <><BadgeCheck className="h-4 w-4 text-success" /> Verified unchanged since {new Date(r.createdAt).toLocaleString()}</>
+          ) : verified === false ? (
+            <><TriangleAlert className="h-4 w-4 text-destructive" /> Original could not be verified on this device</>
+          ) : null}
+        </div>
+        <dl className="mt-4 space-y-3 text-sm">
+          <div><dt className="text-muted-foreground">Fingerprint (SHA-256)</dt><dd className="hash">{r.sha256}</dd></div>
+          <div><dt className="text-muted-foreground">Bitcoin timestamp</dt><dd>{r.otsB64 ? "Submitted to OpenTimestamps — confirms within a few hours" : "Pending"}</dd></div>
+          <div><dt className="text-muted-foreground">Signed record</dt><dd className="hash">{signed ? signed.id : "Not yet published"}</dd></div>
+          <div><dt className="text-muted-foreground">Encrypted copies</dt><dd>{r.file.servers.length} file servers · {r.relays?.length ?? 0} relays</dd></div>
+        </dl>
+      </section>
+
+      <div className="mt-6 flex flex-wrap gap-2">
+        <Button variant="secondary" disabled={!bytes} onClick={() => bytes && download(safeName(r), bytes, r.file.type)}>
+          <Download className="h-4 w-4" /> Original
+        </Button>
+        {r.otsB64 && (
+          <Button variant="secondary" onClick={() => download(safeName(r) + ".ots", fromB64(r.otsB64!), "application/octet-stream")}>
+            <Download className="h-4 w-4" /> Timestamp proof
+          </Button>
+        )}
+        <Button variant="secondary" disabled={v.syncing.has(r.id)} onClick={() => v.resync(r.id).then(() => toast.success("Backup retried"))}>
+          <RefreshCw className="h-4 w-4" /> Retry backup
+        </Button>
+        <Button
+          variant="ghost"
+          className="ml-auto text-destructive"
+          onClick={async () => {
+            if (!confirm("Delete this receipt from this device? Encrypted backups stay unreadable without it.")) return;
+            await v.deleteReceipt(r.id);
+            nav({ to: "/" });
+          }}
+        >
+          <Trash2 className="h-4 w-4" /> Delete
+        </Button>
+      </div>
+    </main>
+  );
+}

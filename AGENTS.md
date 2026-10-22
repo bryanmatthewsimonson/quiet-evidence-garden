@@ -8,3 +8,7 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+
+## Architecture
+- Receipts is client-only and zero-knowledge: all data is encrypted in the browser (src/lib/receipts) and stored in IndexedDB, Nostr relays (gift-wrapped NIP-44 self-encrypted events) and Blossom servers — never add a central database or send plaintext to any server, because users' safety depends on nobody else holding their evidence.
+- The vault UI is mounted under <ClientOnly> in __root; routes read state via useVault(), since IndexedDB/WebCrypto don't exist during SSR.
