@@ -74,7 +74,7 @@ export async function aesEncrypt(key: CryptoKey, data: Uint8Array): Promise<Uint
 export async function aesDecrypt(key: CryptoKey, blob: Uint8Array): Promise<Uint8Array> {
   const iv = blob.subarray(0, 12);
   const ct = blob.subarray(12);
-  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ct as BufferSource));
+  return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv as BufferSource }, key, ct as BufferSource));
 }
 
 export async function encryptJson(key: CryptoKey, value: unknown): Promise<Uint8Array> {

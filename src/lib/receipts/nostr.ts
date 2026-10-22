@@ -43,7 +43,7 @@ export async function publishAttestation(sk: Uint8Array, signed: Event, relays: 
     pool.publish(relays, wrap).map((p) => withTimeout(p, 8000)),
   );
   pool.close(relays);
-  return relays.filter((_, i) => results[i].status === "fulfilled");
+  return relays.filter((_, i) => results[i]?.status === "fulfilled");
 }
 
 export async function fetchAttestations(sk: Uint8Array, relays: string[]): Promise<Receipt[]> {

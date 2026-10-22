@@ -230,7 +230,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         notes: input.notes,
         kind,
         sha256: sha,
-        text,
+        ...(text ? { text } : {}),
         file: { name, type, size: bytes.length, encSha256: encSha, keyB64: toB64(raw), servers: [] },
       };
       await putRecord(r);

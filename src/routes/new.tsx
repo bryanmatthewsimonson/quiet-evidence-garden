@@ -83,7 +83,10 @@ function NewReceipt() {
   }
 
   async function save() {
-    if (mode === "text" ? !text.trim() : !file) return toast.error("Add something to save first");
+    if (mode === "text" ? !text.trim() : !file) {
+      toast.error("Add something to save first");
+      return;
+    }
     setSaving(true);
     try {
       const r = await v.addReceipt({
