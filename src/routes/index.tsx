@@ -1,11 +1,12 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { FileText, Image, Mic, Video, Mail, File, Download, Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
+import { KIND_ICON } from "@/components/receipts/kind-icons";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useVault } from "@/lib/receipts/vault";
-import { CATEGORIES, type ReceiptKind } from "@/lib/receipts/types";
+import { CATEGORIES } from "@/lib/receipts/types";
 import { exportPacket } from "@/lib/receipts/export";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
 import { toast } from "sonner";
@@ -24,14 +25,6 @@ export const Route = createFileRoute("/")({
   component: Library,
 });
 
-export const KIND_ICON: Record<ReceiptKind, typeof FileText> = {
-  text: FileText,
-  image: Image,
-  audio: Mic,
-  video: Video,
-  email: Mail,
-  file: File,
-};
 
 function Library() {
   const v = useVault();
