@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import { Camera, FileUp, Mic, Square, Type, Video } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Camera, FileUp, Mic, Monitor, Square, Type, Video } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES, type Category } from "@/lib/receipts/types";
+import { ScreenCapture } from "@/components/receipts/ScreenCapture";
 
 export const Route = createFileRoute("/new")({
   head: () => ({
@@ -23,7 +24,7 @@ export const Route = createFileRoute("/new")({
   component: NewReceipt,
 });
 
-type Mode = "file" | "text" | "audio";
+type Mode = "file" | "text" | "audio" | "screen" | "screenshot";
 
 function localInput(d: Date) {
   const off = d.getTimezoneOffset() * 60000;
@@ -44,10 +45,16 @@ function NewReceipt() {
   const [when, setWhen] = useState(() => localInput(new Date()));
   const [saving, setSaving] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [captureBusy, setCaptureBusy] = useState(false);
   const rec = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
   const vidRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => {
+    if (rec.current?.state === "recording") rec.current.stop();
+    rec.current?.stream.getTracks().forEach((track) => track.stop());
+  }, []);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -83,7 +90,9 @@ function NewReceipt() {
   }
 
   async function save() {
-    if (mode === "text" ? !text.trim() : !file) {
+    if (recording || captureBusy) return;
+    const capturedFile = file;
+    if (mode === "text" ? !text.trim() : !capturedFile) {
       toast.error("Add something to save first");
       return;
     }
@@ -95,7 +104,7 @@ function NewReceipt() {
         people: people.split(",").map((p) => p.trim()).filter(Boolean),
         notes,
         incidentAt: new Date(when).getTime(),
-        ...(mode === "text" ? { text } : { file: file!, fileName }),
+        ...(mode === "text" ? { text } : capturedFile ? { file: capturedFile, fileName } : {}),
       });
       toast.success("Saved and encrypted. Backing up now.");
       nav({ to: "/r/$id", params: { id: r.id } });
@@ -106,7 +115,7 @@ function NewReceipt() {
   }
 
   const tab = (m: Mode, Icon: typeof Type, label: string) => (
-    <Button variant={mode === m ? "default" : "secondary"} size="sm" onClick={() => { setMode(m); setFile(null); }}>
+    <Button variant={mode === m ? "default" : "secondary"} size="sm" disabled={saving || recording || captureBusy} onClick={() => { setMode(m); setFile(null); }}>
       <Icon className="h-4 w-4" /> {label}
     </Button>
   );
@@ -120,9 +129,16 @@ function NewReceipt() {
         {tab("file", FileUp, "Photo, video or file")}
         {tab("text", Type, "Paste text")}
         {tab("audio", Mic, "Record audio")}
+        {tab("screen", Monitor, "Record screen")}
+        {tab("screenshot", Camera, "Screenshot")}
       </div>
 
       <div className="mt-4 rounded-md border bg-card p-4">
+        {(mode === "screen" || mode === "screenshot") && <ScreenCapture key={mode} mode={mode} onBusy={setCaptureBusy} onCapture={(blob, name) => {
+          setFile(blob);
+          setFileName(name);
+          if (!title) setTitle(mode === "screen" ? "Screen recording" : "Screenshot");
+        }} />}
         {mode === "file" && (
           <div className="space-y-3">
             <input ref={fileRef} type="file" hidden onChange={(e) => pick(e.target.files?.[0])} />
@@ -179,7 +195,7 @@ function NewReceipt() {
         </div>
       </div>
 
-      <Button className="mt-6 w-full" size="lg" onClick={save} disabled={saving || recording}>
+      <Button className="mt-6 w-full" size="lg" onClick={save} disabled={saving || recording || captureBusy}>
         {saving ? "Encrypting…" : "Save receipt"}
       </Button>
     </main>
