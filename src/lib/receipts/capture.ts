@@ -14,6 +14,24 @@ export function stopStream(stream: MediaStream) {
   stream.getTracks().forEach((track) => track.stop());
 }
 
+/** Camera and microphone access must follow an explicit recording action. */
+export async function requestCamera(): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Camera recording is unavailable here. Use a supported browser, or upload a video from your device.");
+  }
+  return navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+}
+
+export function cameraError(error: unknown): string {
+  if (error instanceof Error && error.name === "NotAllowedError") {
+    return "Camera or microphone permission was denied. Nothing was recorded.";
+  }
+  if (error instanceof Error && error.name === "NotFoundError") {
+    return "No camera or microphone was found. Connect both, or upload a video from your device.";
+  }
+  return error instanceof Error ? error.message : "Could not start camera recording.";
+}
+
 export function recordingMime(): string | undefined {
   return ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]
     .find((mime) => MediaRecorder.isTypeSupported(mime));

@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES, type Category } from "@/lib/receipts/types";
 import { ScreenCapture } from "@/components/receipts/ScreenCapture";
+import { VideoCapture } from "@/components/receipts/VideoCapture";
 
 export const Route = createFileRoute("/new")({
   head: () => ({
@@ -24,7 +25,7 @@ export const Route = createFileRoute("/new")({
   component: NewReceipt,
 });
 
-type Mode = "file" | "text" | "audio" | "screen" | "screenshot";
+type Mode = "file" | "text" | "audio" | "video" | "screen" | "screenshot";
 
 function localInput(d: Date) {
   const off = d.getTimezoneOffset() * 60000;
@@ -49,7 +50,6 @@ function NewReceipt() {
   const rec = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
-  const vidRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => {
     if (rec.current?.state === "recording") rec.current.stop();
@@ -129,11 +129,17 @@ function NewReceipt() {
         {tab("file", FileUp, "Photo, video or file")}
         {tab("text", Type, "Paste text")}
         {tab("audio", Mic, "Record audio")}
+        {tab("video", Video, "Record video")}
         {tab("screen", Monitor, "Record screen")}
         {tab("screenshot", Camera, "Screenshot")}
       </div>
 
       <div className="mt-4 rounded-md border bg-card p-4">
+        {mode === "video" && <VideoCapture onBusy={setCaptureBusy} onReset={() => { setFile(null); setFileName(""); }} onCapture={(blob, name) => {
+          setFile(blob);
+          setFileName(name);
+          if (!title) setTitle("Video recording");
+        }} />}
         {(mode === "screen" || mode === "screenshot") && <ScreenCapture key={mode} mode={mode} onBusy={setCaptureBusy} onCapture={(blob, name) => {
           setFile(blob);
           setFileName(name);
@@ -143,11 +149,9 @@ function NewReceipt() {
           <div className="space-y-3">
             <input ref={fileRef} type="file" hidden onChange={(e) => pick(e.target.files?.[0])} />
             <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => pick(e.target.files?.[0])} />
-            <input ref={vidRef} type="file" accept="video/*" capture="environment" hidden onChange={(e) => pick(e.target.files?.[0])} />
             <div className="flex flex-wrap gap-2">
               <Button variant="secondary" onClick={() => fileRef.current?.click()}><FileUp className="h-4 w-4" /> Choose file</Button>
               <Button variant="secondary" onClick={() => camRef.current?.click()}><Camera className="h-4 w-4" /> Take photo</Button>
-              <Button variant="secondary" onClick={() => vidRef.current?.click()}><Video className="h-4 w-4" /> Record video</Button>
             </div>
             <p className="text-xs text-muted-foreground">
               Screenshots, photos of a screen, exported chats, emails saved as .eml, PDFs, meeting recordings — any size.

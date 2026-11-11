@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestScreen, screenshotPng, stopStream } from "./capture";
+import { requestCamera, requestScreen, screenshotPng, stopStream } from "./capture";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("private screen capture", () => {
+  it("requests camera and microphone for video recording", async () => {
+    const getUserMedia = vi.fn().mockResolvedValue({});
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    await requestCamera();
+    expect(getUserMedia).toHaveBeenCalledWith({ video: true, audio: true });
+  });
   it("requests shared system/tab audio for meeting recordings", async () => {
     const getDisplayMedia = vi.fn().mockResolvedValue({});
     vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
