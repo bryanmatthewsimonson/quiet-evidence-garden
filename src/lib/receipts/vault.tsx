@@ -5,18 +5,21 @@ import MiniSearch from "minisearch";
 import {
   aesDecrypt,
   aesEncrypt,
+  decryptFileFromBlob,
   decryptJson,
   deriveKey,
+  encryptFileInChunks,
   encryptJson,
   fromB64,
   importFileKey,
   newFileKey,
-  sha256Hex,
+  sha256Blob,
   toB64,
 } from "./crypto";
 import { stampDigest } from "./ots";
 import { automaticChecksAllowed, checkTimestamp, shouldAutoCheck, timestampStatus } from "./timestamps";
 import { normalizeCase } from "./cases";
+import { assertInMemoryRead } from "./read-limit";
 import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
 import { downloadBlob, fetchAttestations, publishAttestation, signAttestation, uploadBlob } from "./nostr";
@@ -29,6 +32,43 @@ interface VaultMeta {
   encSk: string;
 }
 
+interface ChunkManifest {
+  storageId: string;
+  chunkCount: number;
+}
+
+type StoredFile = Uint8Array | Blob | ChunkManifest;
+
+function chunkKey(storageId: string, index: number) {
+  return `${storageId}:${index}`;
+}
+
+function isChunkManifest(value: StoredFile | undefined): value is ChunkManifest {
+    return !!value && !(value instanceof Blob) && !(value instanceof Uint8Array) && typeof value.storageId === "string";
+}
+
+async function storedFileBlob(d: IDBPDatabase, encSha256: string): Promise<Blob | null> {
+  const stored = (await d.get("files", encSha256)) as StoredFile | undefined;
+  if (stored instanceof Blob) return stored;
+  if (stored instanceof Uint8Array) return new Blob([stored as BlobPart], { type: "application/octet-stream" });
+  if (!isChunkManifest(stored)) return null;
+  const parts: Blob[] = [];
+  for (let index = 0; index < stored.chunkCount; index++) {
+    const chunk = (await d.get("chunks", chunkKey(stored.storageId, index))) as Blob | Uint8Array | undefined;
+    if (!chunk) return null;
+    parts.push(chunk instanceof Blob ? chunk : new Blob([chunk as BlobPart]));
+  }
+  return new Blob(parts, { type: "application/octet-stream" });
+}
+
+async function deleteStoredFile(d: IDBPDatabase, encSha256: string) {
+  const stored = (await d.get("files", encSha256)) as StoredFile | undefined;
+  if (isChunkManifest(stored)) {
+    await Promise.all(Array.from({ length: stored.chunkCount }, (_, index) => d.delete("chunks", chunkKey(stored.storageId, index))));
+  }
+  await d.delete("files", encSha256);
+}
+
 /** Real vault. A duress passcode opens a separate, fully working vault under DECOY. */
 const MAIN = "receipts-vault";
 const DECOY = "receipts-cache";
@@ -36,11 +76,12 @@ const dbs = new Map<string, Promise<IDBPDatabase>>();
 function db(name = MAIN) {
   let p = dbs.get(name);
   if (!p) {
-    p = openDB(name, 1, {
+    p = openDB(name, 2, {
       upgrade(d) {
-        d.createObjectStore("meta");
-        d.createObjectStore("records");
-        d.createObjectStore("files");
+        if (!d.objectStoreNames.contains("meta")) d.createObjectStore("meta");
+        if (!d.objectStoreNames.contains("records")) d.createObjectStore("records");
+        if (!d.objectStoreNames.contains("files")) d.createObjectStore("files");
+        if (!d.objectStoreNames.contains("chunks")) d.createObjectStore("chunks");
       },
     });
     dbs.set(name, p);
@@ -80,10 +121,11 @@ interface VaultCtx {
   quickHide: () => void;
   /** Replace the cases a receipt belongs to; re-backs it up in the background. */
   setCases: (id: string, cases: string[]) => Promise<void>;
-  addReceipt: (input: NewReceiptInput) => Promise<Receipt>;
+  addReceipt: (input: NewReceiptInput, onProgress?: (complete: number, total: number) => void) => Promise<Receipt>;
   deleteReceipt: (id: string) => Promise<void>;
   resync: (id: string) => Promise<void>;
   getFile: (r: Receipt) => Promise<Uint8Array | null>;
+  getFileBlob: (r: Receipt) => Promise<Blob | null>;
   saveSettings: (s: Settings) => Promise<void>;
   restore: () => Promise<number>;
   search: (q: string) => string[] | null;
@@ -239,7 +281,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       setSyncing((p) => new Set(p).add(r.id));
       try {
         const d = await store();
-        const blob = (await d.get("files", r.file.encSha256)) as Uint8Array | undefined;
+        const blob = await storedFileBlob(d, r.file.encSha256);
         let next = { ...r };
         if (blob) {
           const servers = await uploadBlob(secret, s.blossom, blob, r.file.encSha256);
@@ -361,29 +403,24 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [status, settings.automaticTimestamps, checkTimestamps]);
 
   const addReceipt = useCallback(
-    async (input: NewReceiptInput) => {
+    async (input: NewReceiptInput, onProgress?: (complete: number, total: number) => void) => {
       if (!mk || !sk) throw new Error("locked");
-      let bytes: Uint8Array;
-      let name: string;
-      let type: string;
-      if (input.file) {
-        bytes = new Uint8Array(await input.file.arrayBuffer());
-        name = input.fileName ?? (input.file instanceof File ? input.file.name : "recording");
-        type = input.file.type || "application/octet-stream";
-      } else {
-        bytes = new TextEncoder().encode(input.text ?? "");
-        name = "message.txt";
-        type = "text/plain";
-      }
-      const sha = await sha256Hex(bytes);
+      const source = input.file ?? new Blob([input.text ?? ""], { type: "text/plain" });
+      const name = input.file ? input.fileName ?? (input.file instanceof File ? input.file.name : "recording") : "message.txt";
+      const type = input.file ? input.file.type || "application/octet-stream" : "text/plain";
       const { key, raw } = await newFileKey();
-      const enc = await aesEncrypt(key, bytes);
-      const encSha = await sha256Hex(enc);
-      await (await store()).put("files", enc, encSha);
+      const chunkStoreId = crypto.randomUUID();
+      const d = await store();
+      const enc = await encryptFileInChunks(key, source, async (index, chunk) => {
+        if (mkRef.current !== mk) throw new Error("Vault locked during save");
+        await d.put("chunks", chunk, chunkKey(chunkStoreId, index));
+      }, onProgress);
+      const manifest: ChunkManifest = { storageId: chunkStoreId, chunkCount: enc.chunkCount };
+      await d.put("files", manifest, enc.encSha256);
       const kind = kindFromMime(type, name);
       let text = input.text;
-      if (!text && (kind === "text" || kind === "email") && bytes.length < 2_000_000) {
-        text = new TextDecoder().decode(bytes);
+      if (!text && (kind === "text" || kind === "email") && source.size < 2_000_000) {
+        text = await source.text();
       }
       const r: Receipt = {
         id: crypto.randomUUID(),
@@ -394,9 +431,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         people: input.people,
         notes: input.notes,
         kind,
-        sha256: sha,
+        sha256: enc.sha256,
         ...(text ? { text } : {}),
-        file: { name, type, size: bytes.length, encSha256: encSha, keyB64: toB64(raw), servers: [] },
+        file: {
+          name, type, size: enc.size, encSha256: enc.encSha256, keyB64: toB64(raw), servers: [],
+          format: enc.format, chunkSize: enc.chunkSize, chunkCount: enc.chunkCount, chunkStoreId,
+        },
       };
       await putRecord(r);
       const vaultKey = mk;
@@ -433,27 +473,37 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const d = await store();
     const r = receipts.find((x) => x.id === id);
     await d.delete("records", id);
-    if (r) await d.delete("files", r.file.encSha256);
+    if (r) await deleteStoredFile(d, r.file.encSha256);
     receiptsRef.current = receiptsRef.current.filter((x) => x.id !== id);
     setReceipts((p) => p.filter((x) => x.id !== id));
   }, [receipts]);
 
-  const getFile = useCallback(
+  const getFileBlob = useCallback(
     async (r: Receipt) => {
       const d = await store();
-      let blob = (await d.get("files", r.file.encSha256)) as Uint8Array | undefined;
+      let blob = await storedFileBlob(d, r.file.encSha256);
       if (!blob) {
         const fetched = await downloadBlob(
           [...new Set([...r.file.servers, ...settings.blossom])],
           r.file.encSha256,
         );
-        if (!fetched || (await sha256Hex(fetched)) !== r.file.encSha256) return null;
+        if (!fetched || (await sha256Blob(fetched)) !== r.file.encSha256) return null;
         blob = fetched;
         await d.put("files", blob, r.file.encSha256);
       }
-      return aesDecrypt(await importFileKey(fromB64(r.file.keyB64)), blob);
+      return decryptFileFromBlob(await importFileKey(fromB64(r.file.keyB64)), blob, r.file);
     },
     [settings],
+  );
+
+  // OCR and audio decoding require contiguous memory; preview and ZIP export do not.
+  const getFile = useCallback(
+    async (r: Receipt) => {
+      assertInMemoryRead(r.file.size);
+      const blob = await getFileBlob(r);
+      return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    },
+    [getFileBlob],
   );
 
   /** Read text out of an image on this device and store it for local search only. */
@@ -511,7 +561,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     if (space.current !== MAIN) return;
     const d = await db();
     const decoy = await db(DECOY);
-    await Promise.all([decoy.clear("records"), decoy.clear("files")]);
+    await Promise.all([decoy.clear("records"), decoy.clear("files"), decoy.clear("chunks")]);
     if (passcode === null) {
       await d.delete("meta", "duress");
       setDuressSet(false);
@@ -578,7 +628,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const wipe = useCallback(async () => {
     const d = await db();
     const decoy = await db(DECOY);
-    await Promise.all([d.clear("records"), d.clear("files"), d.clear("meta"), decoy.clear("records"), decoy.clear("files")]);
+    await Promise.all([d.clear("records"), d.clear("files"), d.clear("chunks"), d.clear("meta"), decoy.clear("records"), decoy.clear("files"), decoy.clear("chunks")]);
     mkRef.current = null;
     for (const job of timestampJobs.current.values()) job.abort();
     timestampJobs.current.clear();
@@ -607,6 +657,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     deleteReceipt,
     resync,
     getFile,
+    getFileBlob,
     saveSettings,
     restore,
     search,

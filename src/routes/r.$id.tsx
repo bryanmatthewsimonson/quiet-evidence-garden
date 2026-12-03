@@ -5,12 +5,13 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
-import { sha256Hex, fromB64 } from "@/lib/receipts/crypto";
+import { sha256Blob, fromB64 } from "@/lib/receipts/crypto";
 import { download, safeName } from "@/lib/receipts/export";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
 import { CasePicker } from "@/components/receipts/CasePicker";
 import type { TranscribeProgress } from "@/lib/receipts/transcribe";
 import { timestampLabel } from "@/lib/receipts/timestamps";
+import { MAX_IN_MEMORY_READ_BYTES } from "@/lib/receipts/read-limit";
 
 export const Route = createFileRoute("/r/$id")({
   head: () => ({
@@ -36,7 +37,7 @@ function Detail() {
   const v = useVault();
   const nav = useNavigate();
   const r = v.receipts.find((x) => x.id === id);
-  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [file, setFile] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string>("");
   const [verified, setVerified] = useState<boolean | null>(null);
 
@@ -44,11 +45,11 @@ function Detail() {
     if (!r) return;
     let u = "";
     (async () => {
-      const b = await v.getFile(r);
-      setBytes(b);
+      const b = await v.getFileBlob(r);
+      setFile(b);
       if (!b) return setVerified(false);
-      setVerified((await sha256Hex(b)) === r.sha256);
-      u = URL.createObjectURL(new Blob([b as BlobPart], { type: r.file.type }));
+      setVerified((await sha256Blob(b)) === r.sha256);
+      u = URL.createObjectURL(b);
       setUrl(u);
     })();
     return () => { if (u) URL.revokeObjectURL(u); };
@@ -82,7 +83,7 @@ function Detail() {
       </div>
 
       <div className="mt-6 overflow-hidden rounded-md border bg-card">
-        {!bytes && verified === null && <p className="p-6 text-sm text-muted-foreground">Decrypting…</p>}
+        {!file && verified === null && <p className="p-6 text-sm text-muted-foreground">Decrypting…</p>}
         {url && r.kind === "image" && <img src={url} alt={r.title} className="w-full" />}
         {url && r.kind === "video" && <video src={url} controls className="w-full" />}
         {url && r.kind === "audio" && <audio src={url} controls className="w-full p-4" />}
@@ -96,11 +97,11 @@ function Detail() {
         <section className="mt-6">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg">Text in this image</h2>
-            <Button size="sm" variant="secondary" disabled={v.reading.has(r.id)} onClick={() => v.readText(r.id)}>
+            <Button size="sm" variant="secondary" disabled={v.reading.has(r.id) || r.file.size > MAX_IN_MEMORY_READ_BYTES} onClick={() => v.readText(r.id)}>
               {v.reading.has(r.id) ? "Reading text…" : r.ocrText !== undefined ? "Read again" : "Read text"}
             </Button>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">Read on this device only, so you can search for it. The image is never sent anywhere to do this.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Read on this device only, so you can search for it. The image is never sent anywhere to do this.{r.file.size > MAX_IN_MEMORY_READ_BYTES && " OCR supports files up to 256 MB; your original remains available to download or export."}</p>
           {r.ocrText
             ? <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.ocrText}</pre>
             : r.ocrText === "" && <p className="mt-2 text-sm text-muted-foreground">No readable text was found.</p>}
@@ -114,7 +115,7 @@ function Detail() {
             <Button
               size="sm"
               variant="secondary"
-              disabled={v.reading.has(r.id)}
+              disabled={v.reading.has(r.id) || r.file.size > MAX_IN_MEMORY_READ_BYTES}
               onClick={() => v.readText(r.id).catch(() => toast.error("Couldn't transcribe this recording. Check your connection the first time, then try again."))}
             >
               {v.reading.has(r.id) ? transcribeLabel(v.transcribing.get(r.id)) : r.transcript !== undefined ? "Transcribe again" : "Transcribe"}
@@ -123,6 +124,7 @@ function Detail() {
           <p className="mt-1 text-xs text-muted-foreground">
             Transcribed on this device only, so you can search for what was said. The recording is never sent anywhere to do this.
             {r.transcript === undefined && " The first time, your browser downloads a speech model (about 40 MB) and keeps it for offline use."}
+            {r.file.size > MAX_IN_MEMORY_READ_BYTES && " Transcription supports files up to 256 MB; your original remains available to download or export."}
           </p>
           {r.transcript
             ? <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.transcript}</pre>
@@ -168,7 +170,7 @@ function Detail() {
       </section>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={!bytes} onClick={() => bytes && download(safeName(r), bytes, r.file.type)}>
+        <Button variant="secondary" disabled={!file} onClick={() => file && download(safeName(r), file, r.file.type)}>
           <Download className="h-4 w-4" /> Original
         </Button>
         {r.otsB64 && (

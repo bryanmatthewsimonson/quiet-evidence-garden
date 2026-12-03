@@ -81,7 +81,7 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[]): Promi
 export async function uploadBlob(
   sk: Uint8Array,
   servers: string[],
-  blob: Uint8Array,
+  blob: Blob | Uint8Array,
   sha: string,
 ): Promise<string[]> {
   const now = Math.floor(Date.now() / 1000);
@@ -104,7 +104,7 @@ export async function uploadBlob(
       const res = await fetch(`${s.replace(/\/$/, "")}/upload`, {
         method: "PUT",
         headers: { Authorization: header, "Content-Type": "application/octet-stream" },
-        body: blob as BufferSource,
+        body: blob as BodyInit,
       });
       if (!res.ok) throw new Error(String(res.status));
       return s;
@@ -113,11 +113,11 @@ export async function uploadBlob(
   return results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
 }
 
-export async function downloadBlob(servers: string[], sha: string): Promise<Uint8Array | null> {
+export async function downloadBlob(servers: string[], sha: string): Promise<Blob | null> {
   for (const s of servers) {
     try {
       const res = await fetch(`${s.replace(/\/$/, "")}/${sha}`);
-      if (res.ok) return new Uint8Array(await res.arrayBuffer());
+      if (res.ok) return await res.blob();
     } catch {
       // next
     }

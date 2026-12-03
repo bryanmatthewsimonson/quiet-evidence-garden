@@ -19,6 +19,8 @@ export interface BitcoinVerification {
   proofSha256: string;
 }
 
+export const CHUNKED_FILE_FORMAT = "aes-gcm-chunked-v1" as const;
+
 export interface ReceiptFile {
   name: string;
   type: string;
@@ -29,6 +31,12 @@ export interface ReceiptFile {
   keyB64: string;
   /** Blossom servers that confirmed the upload */
   servers: string[];
+  /** New files are encrypted in bounded chunks; absent means the legacy whole-file layout. */
+  format?: typeof CHUNKED_FILE_FORMAT;
+  chunkSize?: number;
+  chunkCount?: number;
+  /** IndexedDB chunk group on the device that originally encrypted the file. */
+  chunkStoreId?: string;
 }
 
 export interface Receipt {

@@ -18,7 +18,7 @@ export function DossierExport({ items, caseName, label, className }: { items: Re
   async function download() {
     setBusy(true);
     try {
-      const { missing } = await exportPacket(items, v.npub, v.getFile, caseName);
+      const { missing } = await exportPacket(items, v.npub, v.getFileBlob, caseName);
       if (missing) toast.warning(`Dossier downloaded, but ${missing} original file(s) couldn't be loaded`);
       else toast.success("Evidence dossier (.zip) downloaded");
       setOpen(false);

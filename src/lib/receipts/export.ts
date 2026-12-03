@@ -1,5 +1,5 @@
-import { zipSync, strToU8 } from "fflate";
-import { fromB64, sha256Hex } from "./crypto";
+import { Zip, ZipDeflate, ZipPassThrough, strToU8 } from "fflate";
+import { fromB64, sha256Blob, sha256Hex } from "./crypto";
 import { timestampLabel, timestampStatus } from "./timestamps";
 import { CATEGORIES, type Receipt } from "./types";
 
@@ -7,13 +7,13 @@ function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 }
 
-export function download(name: string, data: Uint8Array | string, type: string) {
-  const blob = new Blob([data as BlobPart], { type });
+export function download(name: string, data: Uint8Array | string | Blob, type: string) {
+  const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
 }
 
 export function safeName(r: Receipt) {
@@ -49,14 +49,31 @@ dd{margin:0 0 6px 0;font-size:13px}blockquote{border-left:3px solid #999;margin:
 ${rows}</body></html>`;
 }
 
-/** Build a single .zip dossier: report, manifest, checksums, originals and timestamp proofs. */
+function addBytes(zip: Zip, name: string, bytes: Uint8Array, compress = true) {
+  const entry = compress ? new ZipDeflate(name, { level: 6 }) : new ZipPassThrough(name);
+  zip.add(entry);
+  entry.push(bytes, true);
+}
+
+async function addBlob(zip: Zip, name: string, blob: Blob) {
+  const entry = new ZipPassThrough(name);
+  zip.add(entry);
+  const chunkSize = 8 * 1024 * 1024;
+  for (let offset = 0; offset < blob.size; offset += chunkSize) {
+    const end = Math.min(blob.size, offset + chunkSize);
+    entry.push(new Uint8Array(await blob.slice(offset, end).arrayBuffer()), end === blob.size);
+  }
+  if (blob.size === 0) entry.push(new Uint8Array(), true);
+}
+
+/** Build one ZIP in streaming chunks so originals stay byte-identical without whole-file buffering. */
 export async function buildDossier(
   items: Receipt[],
   npub: string,
-  getFile: (r: Receipt) => Promise<Uint8Array | null>,
+  getFileBlob: (r: Receipt) => Promise<Blob | null>,
   now = new Date(),
   caseName?: string,
-): Promise<{ zip: Uint8Array; missing: Receipt[] }> {
+): Promise<{ zip: Blob; missing: Receipt[] }> {
   const validated: Receipt[] = await Promise.all(items.map(async (r): Promise<Receipt> => {
     if (!r.otsVerification) return r;
     if (r.otsB64 && await sha256Hex(fromB64(r.otsB64)) === r.otsVerification.proofSha256) return r;
@@ -64,20 +81,25 @@ export async function buildDossier(
     return rest;
   }));
   const sorted = validated.sort((a, b) => a.incidentAt - b.incidentAt);
-  const files: Record<string, Uint8Array> = {};
+  const output: Blob[] = [];
+  let zipError: Error | null = null;
+  const zip = new Zip((error, chunk) => {
+    if (error) zipError = error;
+    else output.push(new Blob([chunk as BlobPart], { type: "application/zip" }));
+  });
   const missing: Receipt[] = [];
   const sums: string[] = [];
-  const entries = [];
+  const entries: Array<Record<string, unknown>> = [];
   for (const r of sorted) {
     const name = safeName(r);
-    const bytes = await getFile(r);
+    const bytes = await getFileBlob(r);
     let verified = false;
     if (bytes) {
-      files[`evidence/${name}`] = bytes;
-      verified = (await sha256Hex(bytes)) === r.sha256;
+      await addBlob(zip, `evidence/${name}`, bytes);
+      verified = (await sha256Blob(bytes)) === r.sha256;
       sums.push(`${r.sha256}  evidence/${name}`);
     } else missing.push(r);
-    if (r.otsB64) files[`proofs/${name}.ots`] = fromB64(r.otsB64);
+    if (r.otsB64) addBytes(zip, `proofs/${name}.ots`, fromB64(r.otsB64));
     entries.push({
       id: r.id,
       title: r.title,
@@ -100,24 +122,24 @@ export async function buildDossier(
       nostrEventId: r.signedEvent ? (JSON.parse(r.signedEvent) as { id: string }).id : null,
     });
   }
-  files["report.html"] = strToU8(buildReport(sorted, npub, caseName));
-  files["manifest.json"] = strToU8(JSON.stringify({ generatedAt: now.toISOString(), signer: npub, ...(caseName ? { case: caseName } : {}), count: sorted.length, items: entries }, null, 2));
-  files["SHA256SUMS.txt"] = strToU8(sums.join("\n") + "\n");
-  files["README.txt"] = strToU8(
+  addBytes(zip, "report.html", strToU8(buildReport(sorted, npub, caseName)));
+  addBytes(zip, "manifest.json", strToU8(JSON.stringify({ generatedAt: now.toISOString(), signer: npub, ...(caseName ? { case: caseName } : {}), count: sorted.length, items: entries }, null, 2)));
+  addBytes(zip, "SHA256SUMS.txt", strToU8(sums.join("\n") + "\n"));
+  addBytes(zip, "README.txt", strToU8(
     "Receipts evidence dossier\n\nreport.html - printable timeline and chain of custody\nmanifest.json - machine-readable index\nSHA256SUMS.txt - verify with: sha256sum -c SHA256SUMS.txt\nevidence/ - original files, unaltered\nproofs/ - OpenTimestamps submission proofs; check with the original at https://opentimestamps.org\nConfirmed entries include a locally verified proof path, Bitcoin block header hash and time checked against Blockstream and mempool.space. This is explorer-assisted verification, not full-node chain validation. Block time proves existence by that time, not the incident date. Pending/unverified submission proofs alone do not establish confirmation. Recheck independently with the original and .ots proof.\n",
-  );
-  // Originals are stored without recompression (level 0) so bytes stay identical.
-  const zip = zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [v, { level: k.startsWith("evidence/") ? 0 : 6 }]])));
-  return { zip, missing };
+  ));
+  zip.end();
+  if (zipError) throw zipError;
+  return { zip: new Blob(output, { type: "application/zip" }), missing };
 }
 
 export async function exportPacket(
   items: Receipt[],
   npub: string,
-  getFile: (r: Receipt) => Promise<Uint8Array | null>,
+  getFileBlob: (r: Receipt) => Promise<Blob | null>,
   caseName?: string,
 ) {
-  const { zip, missing } = await buildDossier(items, npub, getFile, new Date(), caseName);
+  const { zip, missing } = await buildDossier(items, npub, getFileBlob, new Date(), caseName);
   const tag = caseName ? `case-${caseName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-` : "";
   download(`evidence-dossier-${tag}${new Date().toISOString().slice(0, 10)}.zip`, zip, "application/zip");
   return { missing: missing.length };

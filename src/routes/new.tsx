@@ -46,6 +46,7 @@ function NewReceipt() {
   const [notes, setNotes] = useState("");
   const [when, setWhen] = useState(() => localInput(new Date()));
   const [saving, setSaving] = useState(false);
+  const [saveProgress, setSaveProgress] = useState({ complete: 0, total: 0 });
   const [captureBusy, setCaptureBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
@@ -65,6 +66,7 @@ function NewReceipt() {
       return;
     }
     setSaving(true);
+    setSaveProgress({ complete: 0, total: 0 });
     try {
       const r = await v.addReceipt({
         title,
@@ -73,11 +75,16 @@ function NewReceipt() {
         notes,
         incidentAt: new Date(when).getTime(),
         ...(mode === "text" ? { text } : capturedFile ? { file: capturedFile, fileName } : {}),
-      });
+      }, (complete, total) => setSaveProgress({ complete, total }));
       toast.success("Saved and encrypted. Backing up now.");
       nav({ to: "/r/$id", params: { id: r.id } });
     } catch (e) {
-      toast.error((e as Error).message);
+      const error = e as Error;
+      toast.error(error.name === "NotReadableError"
+        ? "Your browser couldn't read that file. Re-select a local copy, not a cloud-only placeholder, and try again."
+        : error.name === "QuotaExceededError"
+          ? "There isn't enough free browser storage for this encrypted copy. Free some device storage, then try again."
+          : error.message);
       setSaving(false);
     }
   }
@@ -123,6 +130,7 @@ function NewReceipt() {
             </div>
             <p className="text-xs text-muted-foreground">
               Screenshots, photos of a screen, exported chats, emails saved as .eml, PDFs, meeting recordings — any size.
+              Large files are encrypted in chunks. Keep enough free device storage; public backup servers may have their own size limits.
             </p>
           </div>
         )}
@@ -162,6 +170,14 @@ function NewReceipt() {
         </div>
       </div>
 
+      {saving && saveProgress.total > 0 && (
+        <div className="mt-6 space-y-2" aria-live="polite">
+          <progress className="h-2 w-full accent-seal" max={saveProgress.total} value={saveProgress.total === 0 ? 0 : saveProgress.complete} />
+          <p className="text-center text-xs text-muted-foreground">
+            Encrypting on this device… {Math.floor((saveProgress.complete / saveProgress.total) * 100)}%
+          </p>
+        </div>
+      )}
       <Button className="mt-6 w-full" size="lg" onClick={save} disabled={saving || captureBusy}>
         {saving ? "Encrypting…" : "Save receipt"}
       </Button>

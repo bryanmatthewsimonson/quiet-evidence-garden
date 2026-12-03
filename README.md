@@ -39,6 +39,21 @@ Export review shows unconfirmed counts and lets you check before downloading;
 the dossier includes completed proofs, block hashes/times and verification dates
 for independent rechecking with OpenTimestamps tools.
 
+## Large files
+
+Saving, fingerprinting and encryption process files in 8 MiB chunks rather than
+loading a multi-GB original into one browser buffer. Local preview, original
+downloads, Blossom backup/restore and dossier creation use the same chunked
+layout; existing whole-file encrypted receipts remain readable. Keep enough free
+device storage for the encrypted local copy and any exported dossier.
+
+Public Blossom servers can reject large files with their own size limits. The
+backup badge distinguishes file-server and relay confirmations, so a saved local
+receipt is never presented as a confirmed remote file backup when servers reject
+it. OCR and speech transcription require contiguous decoded data and therefore
+support originals up to 256 MiB; this does not limit saving, playback, download
+or streaming ZIP export.
+
 ## Install and use offline
 
 Open the **published or self-hosted HTTPS app** online once and allow its offline
