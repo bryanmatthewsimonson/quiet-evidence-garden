@@ -14,3 +14,4 @@
 - The vault UI is mounted under <ClientOnly> in __root; routes read state via useVault(), since IndexedDB/WebCrypto don't exist during SSR.
 - Screen capture uses browser permission prompts, native-size PNG frames, and MediaRecorder; capture streams and audio mixing are released on stop/unmount so locking the vault ends capture. Captured files enter the existing local-encryption pipeline, never a central service.
 - Camera video capture uses getUserMedia and MediaRecorder in a dedicated client-only capture component; release camera/microphone tracks on stop or unmount, including late permission results, so locking the vault ends capture and recordings use the existing encrypted-file pipeline.
+- Evidence export is one client-side .zip (fflate) with report.html, manifest.json, SHA256SUMS.txt, evidence/ (stored uncompressed, byte-identical) and proofs/*.ots — browsers block multi-file download bursts and lawyers need one verifiable bundle.

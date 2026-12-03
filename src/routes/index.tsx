@@ -69,8 +69,11 @@ function Library() {
   async function doExport() {
     setExporting(true);
     try {
-      await exportPacket(v.receipts.filter((r) => selected.has(r.id)), v.npub, v.getFile);
-      toast.success("Evidence packet downloaded");
+      const { missing } = await exportPacket(v.receipts.filter((r) => selected.has(r.id)), v.npub, v.getFile);
+      if (missing) toast.warning(`Dossier downloaded, but ${missing} original file(s) couldn't be loaded`);
+      else toast.success("Evidence dossier (.zip) downloaded");
+    } catch (e) {
+      toast.error((e as Error).message || "Export failed");
     } finally {
       setExporting(false);
     }
@@ -114,7 +117,7 @@ function Library() {
         <span>{list.length} of {v.receipts.length} receipts</span>
         {selected.size > 0 && (
           <Button size="sm" variant="secondary" onClick={doExport} disabled={exporting}>
-            <Download className="h-4 w-4" /> {exporting ? "Preparing…" : `Export ${selected.size} as evidence packet`}
+            <Download className="h-4 w-4" /> {exporting ? "Preparing…" : `Export ${selected.size} as evidence dossier (.zip)`}
           </Button>
         )}
       </div>

@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
-import { Camera, FileUp, Mic, Monitor, Square, Type, Video } from "lucide-react";
+import { useRef, useState } from "react";
+import { Camera, FileUp, Mic, Monitor, Type, Video } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES, type Category } from "@/lib/receipts/types";
 import { ScreenCapture } from "@/components/receipts/ScreenCapture";
+import { AudioCapture } from "@/components/receipts/AudioCapture";
 import { VideoCapture } from "@/components/receipts/VideoCapture";
 
 export const Route = createFileRoute("/new")({
@@ -45,16 +46,9 @@ function NewReceipt() {
   const [notes, setNotes] = useState("");
   const [when, setWhen] = useState(() => localInput(new Date()));
   const [saving, setSaving] = useState(false);
-  const [recording, setRecording] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
-  const rec = useRef<MediaRecorder | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => () => {
-    if (rec.current?.state === "recording") rec.current.stop();
-    rec.current?.stream.getTracks().forEach((track) => track.stop());
-  }, []);
 
   function pick(f: File | undefined) {
     if (!f) return;
@@ -63,34 +57,8 @@ function NewReceipt() {
     if (!title) setTitle(f.name.replace(/\.[^.]+$/, ""));
   }
 
-  async function startRec() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream);
-      const chunks: Blob[] = [];
-      mr.ondataavailable = (e) => chunks.push(e.data);
-      mr.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
-        const ext = blob.type.includes("mp4") ? "m4a" : "webm";
-        setFile(blob);
-        setFileName(`recording-${new Date().toISOString().replace(/[:.]/g, "-")}.${ext}`);
-      };
-      mr.start(1000);
-      rec.current = mr;
-      setRecording(true);
-    } catch {
-      toast.error("Microphone not available");
-    }
-  }
-
-  function stopRec() {
-    rec.current?.stop();
-    setRecording(false);
-  }
-
   async function save() {
-    if (recording || captureBusy) return;
+    if (captureBusy) return;
     const capturedFile = file;
     if (mode === "text" ? !text.trim() : !capturedFile) {
       toast.error("Add something to save first");
@@ -115,7 +83,7 @@ function NewReceipt() {
   }
 
   const tab = (m: Mode, Icon: typeof Type, label: string) => (
-    <Button variant={mode === m ? "default" : "secondary"} size="sm" disabled={saving || recording || captureBusy} onClick={() => { setMode(m); setFile(null); }}>
+    <Button variant={mode === m ? "default" : "secondary"} size="sm" disabled={saving || captureBusy} onClick={() => { setMode(m); setFile(null); }}>
       <Icon className="h-4 w-4" /> {label}
     </Button>
   );
@@ -161,16 +129,11 @@ function NewReceipt() {
         {mode === "text" && (
           <Textarea rows={8} placeholder="Paste the message, email or transcript exactly as written…" value={text} onChange={(e) => setText(e.target.value)} />
         )}
-        {mode === "audio" && (
-          <div className="space-y-3">
-            <p className="text-xs text-muted-foreground">Check your local consent rules before recording other people.</p>
-            {recording ? (
-              <Button variant="destructive" onClick={stopRec}><Square className="h-4 w-4" /> Stop recording</Button>
-            ) : (
-              <Button variant="secondary" onClick={startRec}><Mic className="h-4 w-4" /> Start recording</Button>
-            )}
-          </div>
-        )}
+        {mode === "audio" && <AudioCapture onBusy={setCaptureBusy} onReset={() => { setFile(null); setFileName(""); }} onCapture={(blob, name) => {
+          setFile(blob);
+          setFileName(name);
+          if (!title) setTitle("Audio recording");
+        }} />}
         {file && <p className="mt-3 text-sm">Ready: <span className="font-medium">{fileName}</span> ({(file.size / 1024).toFixed(0)} KB)</p>}
       </div>
 
@@ -199,7 +162,7 @@ function NewReceipt() {
         </div>
       </div>
 
-      <Button className="mt-6 w-full" size="lg" onClick={save} disabled={saving || recording || captureBusy}>
+      <Button className="mt-6 w-full" size="lg" onClick={save} disabled={saving || captureBusy}>
         {saving ? "Encrypting…" : "Save receipt"}
       </Button>
     </main>

@@ -1,4 +1,5 @@
-import { fromB64 } from "./crypto";
+import { zipSync, strToU8 } from "fflate";
+import { fromB64, sha256Hex } from "./crypto";
 import { CATEGORIES, type Receipt } from "./types";
 
 function esc(s: string) {
@@ -29,21 +30,72 @@ export function buildReport(items: Receipt[], npub: string): string {
 <p class="m">${new Date(r.incidentAt).toLocaleString()} · ${esc(cat)} · ${esc(r.kind)}${r.people.length ? " · " + esc(r.people.join(", ")) : ""}</p>
 ${r.notes ? `<p>${esc(r.notes).replace(/\n/g, "<br>")}</p>` : ""}
 ${r.kind === "text" && r.text ? `<blockquote>${esc(r.text).replace(/\n/g, "<br>")}</blockquote>` : ""}
-<dl><dt>Original file</dt><dd>${esc(safeName(r))} (${r.file.size.toLocaleString()} bytes)</dd>
+<dl><dt>Original file</dt><dd>evidence/${esc(safeName(r))} (${r.file.size.toLocaleString()} bytes)</dd>
 <dt>SHA-256</dt><dd><code>${r.sha256}</code></dd>
 <dt>Recorded</dt><dd>${new Date(r.createdAt).toISOString()}</dd>
-<dt>Bitcoin timestamp</dt><dd>${r.otsB64 ? esc(safeName(r)) + ".ots (verify at opentimestamps.org)" : "not available"}</dd>
+<dt>Bitcoin timestamp</dt><dd>${r.otsB64 ? "proofs/" + esc(safeName(r)) + ".ots (verify at opentimestamps.org)" : "not available"}</dd>
 <dt>Nostr signature</dt><dd>${r.signedEvent ? `<code>${JSON.parse(r.signedEvent).id}</code>` : "not published"}</dd></dl></section>`;
     })
     .join("\n");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>Evidence packet</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Evidence dossier</title>
 <style>body{font:15px/1.5 Georgia,serif;max-width:800px;margin:40px auto;padding:0 20px;color:#111}
 h1{margin-bottom:0}section{border-top:1px solid #ccc;padding:16px 0;page-break-inside:avoid}
 .m{color:#555;font-size:13px}code{font-size:11px;word-break:break-all}dt{font-weight:bold;font-size:12px}
 dd{margin:0 0 6px 0;font-size:13px}blockquote{border-left:3px solid #999;margin:8px 0;padding-left:12px}</style></head>
-<body><h1>Evidence packet</h1><p class="m">Generated ${new Date().toISOString()} · ${sorted.length} items · Signer ${esc(npub)}</p>
-<p class="m">Each original file is included alongside this report. Anyone can recompute its SHA-256 fingerprint to confirm it is unchanged, and check the .ots proof at opentimestamps.org to confirm when it existed.</p>
+<body><h1>Evidence dossier — chain of custody &amp; timeline</h1><p class="m">Generated ${new Date().toISOString()} · ${sorted.length} items · Signer ${esc(npub)}</p>
+<p class="m">Each original file is in the evidence folder and listed in manifest.json and SHA256SUMS.txt. Anyone can recompute its SHA-256 fingerprint to confirm it is unchanged, and check the .ots proof at opentimestamps.org to confirm when it existed.</p>
 ${rows}</body></html>`;
+}
+
+/** Build a single .zip dossier: report, manifest, checksums, originals and timestamp proofs. */
+export async function buildDossier(
+  items: Receipt[],
+  npub: string,
+  getFile: (r: Receipt) => Promise<Uint8Array | null>,
+  now = new Date(),
+): Promise<{ zip: Uint8Array; missing: Receipt[] }> {
+  const sorted = [...items].sort((a, b) => a.incidentAt - b.incidentAt);
+  const files: Record<string, Uint8Array> = {};
+  const missing: Receipt[] = [];
+  const sums: string[] = [];
+  const entries = [];
+  for (const r of sorted) {
+    const name = safeName(r);
+    const bytes = await getFile(r);
+    let verified = false;
+    if (bytes) {
+      files[`evidence/${name}`] = bytes;
+      verified = (await sha256Hex(bytes)) === r.sha256;
+      sums.push(`${r.sha256}  evidence/${name}`);
+    } else missing.push(r);
+    if (r.otsB64) files[`proofs/${name}.ots`] = fromB64(r.otsB64);
+    entries.push({
+      id: r.id,
+      title: r.title,
+      category: r.category,
+      kind: r.kind,
+      people: r.people,
+      notes: r.notes,
+      incidentAt: new Date(r.incidentAt).toISOString(),
+      recordedAt: new Date(r.createdAt).toISOString(),
+      file: bytes ? `evidence/${name}` : null,
+      mimeType: r.file.type,
+      size: r.file.size,
+      sha256: r.sha256,
+      fingerprintVerified: verified,
+      otsProof: r.otsB64 ? `proofs/${name}.ots` : null,
+      nostrEventId: r.signedEvent ? (JSON.parse(r.signedEvent) as { id: string }).id : null,
+    });
+  }
+  files["report.html"] = strToU8(buildReport(sorted, npub));
+  files["manifest.json"] = strToU8(JSON.stringify({ generatedAt: now.toISOString(), signer: npub, count: sorted.length, items: entries }, null, 2));
+  files["SHA256SUMS.txt"] = strToU8(sums.join("\n") + "\n");
+  files["README.txt"] = strToU8(
+    "Receipts evidence dossier\n\nreport.html - printable timeline and chain of custody\nmanifest.json - machine-readable index\nSHA256SUMS.txt - verify with: sha256sum -c SHA256SUMS.txt\nevidence/ - original files, unaltered\nproofs/ - OpenTimestamps proofs; verify at https://opentimestamps.org\n",
+  );
+  // Originals are stored without recompression (level 0) so bytes stay identical.
+  const zip = zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, [v, { level: k.startsWith("evidence/") ? 0 : 6 }]])));
+  return { zip, missing };
 }
 
 export async function exportPacket(
@@ -51,11 +103,7 @@ export async function exportPacket(
   npub: string,
   getFile: (r: Receipt) => Promise<Uint8Array | null>,
 ) {
-  download("evidence-report.html", buildReport(items, npub), "text/html");
-  for (const r of items) {
-    const bytes = await getFile(r);
-    if (bytes) download(safeName(r), bytes, r.file.type);
-    if (r.otsB64) download(safeName(r) + ".ots", fromB64(r.otsB64), "application/octet-stream");
-    await new Promise((res) => setTimeout(res, 350));
-  }
+  const { zip, missing } = await buildDossier(items, npub, getFile);
+  download(`evidence-dossier-${new Date().toISOString().slice(0, 10)}.zip`, zip, "application/zip");
+  return { missing: missing.length };
 }
