@@ -6,18 +6,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useVault } from "@/lib/receipts/vault";
-import { useLook } from "@/lib/receipts/disguise";
-import { NotesDisguise } from "./Disguise";
 
 export function Gate({ children }: { children: ReactNode }) {
   const v = useVault();
   const [backupNsec, setBackupNsec] = useState<string | null>(null);
-  const look = useLook();
 
   if (v.status === "loading") return <Shell><p className="text-muted-foreground">Opening…</p></Shell>;
   if (backupNsec) return <Backup nsec={backupNsec} onDone={() => setBackupNsec(null)} />;
   if (v.status === "new") return <Onboard onCreated={setBackupNsec} />;
-  if (v.status === "locked") return look === "notes" ? <NotesDisguise /> : <Unlock />;
+  if (v.status === "locked") return <Unlock />;
   return <>{children}</>;
 }
 
@@ -67,7 +64,7 @@ function Onboard({ onCreated }: { onCreated: (nsec: string) => void }) {
             conversation. Check yours before recording audio or video.
           </li>
           <li className="border-l-2 border-seal pl-3">
-            <b>Need to hide fast?</b> The "Hide" button (or pressing Esc twice) locks Receipts and jumps to a weather search. In Settings you can also make it look like a plain notes app.
+            <b>Need to hide fast?</b> The "Hide" button (or pressing Esc twice) locks Receipts and jumps to a weather search.
           </li>
         </ul>
         <label className="mt-6 flex items-start gap-3 text-sm">

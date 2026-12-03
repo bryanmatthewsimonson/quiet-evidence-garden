@@ -10,7 +10,7 @@
 - [x] On-device transcription of audio/video with timestamped transcripts, search snippets and dossier export.
 
 # Safety and cases
-- [x] Disguise mode: notes-app camouflage (tab title/icon, fake locked screen, passcode via search) and double-Esc panic lock.
+- [x] Remove disguise/camouflage; restore standard passcode locking for all devices while preserving quick hide and Cases.
 - [x] Case builder: add receipts to named cases, oldest-first timeline with gaps, people and trend, one-file case dossier export.
 
 # Brand and icons

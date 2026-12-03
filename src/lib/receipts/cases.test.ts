@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { buildTimeline, listCases } from "./cases";
-import { isDoubleTap } from "./disguise";
 import type { Receipt } from "./types";
 
 const D = 86_400_000;
@@ -22,10 +21,3 @@ describe("cases", () => {
   });
 });
 
-describe("panic shortcut", () => {
-  it("fires only for two presses close together", () => {
-    expect(isDoubleTap(1000, 1500)).toBe(true);
-    expect(isDoubleTap(1000, 2500)).toBe(false);
-    expect(isDoubleTap(0, 100)).toBe(false);
-  });
-});

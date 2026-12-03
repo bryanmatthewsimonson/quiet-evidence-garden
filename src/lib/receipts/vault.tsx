@@ -15,7 +15,6 @@ import {
   toB64,
 } from "./crypto";
 import { stampDigest } from "./ots";
-import { getLook } from "./disguise";
 import { normalizeCase } from "./cases";
 import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
@@ -210,8 +209,6 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const quickHide = useCallback(() => {
     lock();
-    // With the disguise on, locking already shows the notes screen, so stay put.
-    if (getLook() === "notes") return;
     window.location.replace("https://www.google.com/search?q=weather+today");
   }, [lock]);
 

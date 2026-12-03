@@ -21,5 +21,5 @@
 - Screenshot region selection crops the captured PNG pixel-for-pixel at native resolution (no scaling) before it enters the encryption pipeline.
 - App-shell offline support uses vite-plugin-pwa generateSW and only src/lib/pwa.ts may register it; dev, editor previews, frames and ?sw=off unregister it to prevent stale previews.
 - Portable deployment uses TanStack's prerendered SPA shell in dist/client and an HTML fallback; it needs no vault server because evidence stays browser-encrypted.
-- Disguise mode is a localStorage flag under an innocuous key (src/lib/receipts/disguise.ts), readable before unlock; when on, the tab title/icon become "Notes", the locked screen is a fake notes app whose search box takes the passcode, and toasts are dismissed on lock — nothing on that screen may mention Receipts.
+- SafetyEffects handles notification dismissal on lock and the double-Escape quick-hide shortcut outside Gate so safety cleanup also runs on the locked screen.
 - Cases are names stored on each Receipt (`cases`), so they're encrypted and backed up with the receipt and survive restore; case timelines/exports derive from receipts in src/lib/receipts/cases.ts rather than a separate store.
