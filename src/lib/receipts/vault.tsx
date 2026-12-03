@@ -415,10 +415,18 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const restore = useCallback(async () => {
     if (!sk || !mk) return 0;
     const found = await fetchAttestations(sk, settings.relays);
-    const have = new Set(receipts.map((r) => r.id));
+    const have = new Map(receipts.map((r) => [r.id, r]));
     let n = 0;
     for (const r of found) {
-      if (have.has(r.id)) continue;
+      const existing = have.get(r.id);
+      if (existing) {
+        // Repair older restored receipts without replacing local notes/text/cases.
+        const relays = [...new Set([...(existing.relays ?? []), ...(r.relays ?? [])])];
+        if (relays.length > (existing.relays?.length ?? 0)) {
+          await putRecord({ ...existing, relays }, mk);
+        }
+        continue;
+      }
       await putRecord(r, mk);
       n++;
     }

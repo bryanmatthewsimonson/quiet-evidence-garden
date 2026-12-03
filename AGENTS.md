@@ -23,3 +23,4 @@
 - Portable deployment uses TanStack's prerendered SPA shell in dist/client and an HTML fallback; it needs no vault server because evidence stays browser-encrypted.
 - SafetyEffects handles notification dismissal on lock and the double-Escape quick-hide shortcut outside Gate so safety cleanup also runs on the locked screen.
 - Cases are names stored on each Receipt (`cases`), so they're encrypted and backed up with the receipt and survive restore; case timelines/exports derive from receipts in src/lib/receipts/cases.ts rather than a separate store.
+- Restore tracks the relays that actually returned each gift-wrap and merges confirmations into existing receipts; backup status treats file and record confirmations independently to avoid claiming partial backups are local-only.

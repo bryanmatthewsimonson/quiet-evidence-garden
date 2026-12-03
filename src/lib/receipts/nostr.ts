@@ -49,6 +49,7 @@ export async function publishAttestation(sk: Uint8Array, signed: Event, relays: 
 export async function fetchAttestations(sk: Uint8Array, relays: string[]): Promise<Receipt[]> {
   const pk = getPublicKey(sk);
   const pool = new SimplePool();
+  pool.trackRelays = true;
   const wraps = await pool.querySync(relays, { kinds: [1059], "#p": [pk] }, { maxWait: 8000 });
   pool.close(relays);
   const conv = nip44.getConversationKey(sk, pk);
@@ -60,7 +61,15 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[]): Promi
       const signed = JSON.parse(rumor.content) as Event;
       if (!verifyEvent(signed) || signed.pubkey !== pk) continue;
       const payload = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
-      out.set(payload.id, { ...payload, signedEvent: JSON.stringify(signed) });
+      // Relay locations are deliberately excluded from the encrypted payload;
+      // record only the relays that actually returned this gift-wrap.
+      const sources = [...(pool.seenOn.get(w.id) ?? [])].map((relay) => relay.url);
+      const previous = out.get(payload.id);
+      out.set(payload.id, {
+        ...payload,
+        signedEvent: JSON.stringify(signed),
+        relays: [...new Set([...(previous?.relays ?? []), ...sources])],
+      });
     } catch {
       // not ours / corrupt
     }
