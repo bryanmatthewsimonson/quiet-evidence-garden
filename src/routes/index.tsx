@@ -17,6 +17,7 @@ import { DonateFooter } from "@/components/receipts/Donate";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
+      { name: "robots", content: "index, follow" },
       { title: "Receipts — private evidence locker" },
       { name: "description", content: "Privately save and search evidence of abuse: messages, emails, screenshots, audio and video." },
       { property: "og:title", content: "Receipts — private evidence locker" },
