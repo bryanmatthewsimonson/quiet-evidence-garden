@@ -16,7 +16,13 @@ export function cleanOcrText(raw: string): string {
 }
 
 export async function ocrImage(bytes: Uint8Array, type: string): Promise<string> {
-  workerP ??= import("tesseract.js").then(({ createWorker }) => createWorker("eng"));
+  workerP ??= import("tesseract.js").then(({ createWorker, OEM }) => createWorker("eng", OEM.LSTM_ONLY, {
+    workerPath: "/ocr/worker.min.js",
+    corePath: "/ocr",
+    langPath: "/ocr",
+    workerBlobURL: false,
+    gzip: true,
+  }));
   const worker = await workerP;
   const { data } = await worker.recognize(new Blob([bytes as BlobPart], { type }));
   return cleanOcrText(data.text);

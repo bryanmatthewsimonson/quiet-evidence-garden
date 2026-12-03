@@ -17,6 +17,13 @@ import { VaultProvider } from "@/lib/receipts/vault";
 import { Gate } from "@/components/receipts/Gate";
 import { AppHeader } from "@/components/receipts/AppHeader";
 import { Toaster } from "@/components/ui/sonner";
+import { initializeOffline } from "@/lib/pwa";
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
+import "@fontsource/ibm-plex-sans/latin-600.css";
+import "@fontsource/ibm-plex-mono/latin-400.css";
+import "@fontsource/newsreader/latin-400.css";
+import "@fontsource/newsreader/latin-500.css";
 
 function NotFoundComponent() {
   return (
@@ -89,12 +96,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     links: [
       { rel: "stylesheet", href: appCss },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap",
-      },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/icons/receipts-180.png" },
     ],
   }),
   shellComponent: RootShell,
@@ -119,6 +122,9 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useEffect(() => {
+    void initializeOffline().catch(() => undefined);
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

@@ -1,0 +1,12 @@
+.git
+.jj
+.lovable
+node_modules
+dist
+.output
+.nitro
+.tanstack
+.oj-cache
+.env*
+*.local
+*.log

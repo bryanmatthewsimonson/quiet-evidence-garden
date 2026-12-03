@@ -8,3 +8,10 @@
 - [x] On-device OCR of images with search and "Text in image" snippets.
 - [x] Screenshot region selection (native-pixel crop).
 - [x] Duress passcode opening a separate decoy vault.
+
+# Offline and open source
+- [x] Configure guarded offline installation with bundled fonts and OCR resources.
+- [x] Add MIT license, deployment instructions, and Docker self-hosting.
+- [x] Verify same-origin OCR, disconnected save/lock/unlock/search/export, and preview worker safeguards (29 tests passed).
+- [ ] Verify generated production sw.js, offline reopening, and Docker deployment; blocked until production build artifacts are available (preview does not emit/register a worker).
+- [ ] Publish source repository; requires the owner's repository connection and visibility choice.
