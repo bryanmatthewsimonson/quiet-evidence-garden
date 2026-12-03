@@ -35,6 +35,8 @@ export interface Receipt {
   file: ReceiptFile;
   /** Extracted searchable text (local only, never published) */
   text?: string;
+  /** Text read from an image by on-device OCR (local search only) */
+  ocrText?: string;
   /** base64 .ots proof */
   otsB64?: string;
   /** Signed Nostr attestation event (JSON) */

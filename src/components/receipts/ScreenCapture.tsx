@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, Monitor, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { RegionSelect } from "./RegionSelect";
 import { captureError, recordingMime, requestScreen, screenshotPng, stopStream } from "@/lib/receipts/capture";
 
 export function ScreenCapture({ mode, onCapture, onBusy }: {
@@ -17,6 +18,7 @@ export function ScreenCapture({ mode, onCapture, onBusy }: {
   const [audioStatus, setAudioStatus] = useState("");
   const [elapsed, setElapsed] = useState(0);
   const [preview, setPreview] = useState("");
+  const [shot, setShot] = useState<{ blob: Blob; at: number } | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const streams = useRef<MediaStream[]>([]);
@@ -68,8 +70,10 @@ export function ScreenCapture({ mode, onCapture, onBusy }: {
         const blob = await screenshotPng(element);
         cleanup();
         if (alive.current) {
+          const at = Date.now();
+          setShot({ blob, at });
           setPreview(URL.createObjectURL(blob));
-          onCapture(blob, `screenshot-${Date.now()}.png`);
+          onCapture(blob, `screenshot-${at}.png`);
         }
         return;
       }
@@ -156,7 +160,8 @@ export function ScreenCapture({ mode, onCapture, onBusy }: {
       : <Button variant="secondary" disabled={busy || (mode === "screen" && !consent)} onClick={start}>{mode === "screenshot" ? <Camera className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}{busy ? "Opening capture…" : mode === "screenshot" ? "Capture screenshot" : "Start screen recording"}</Button>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {preview && (mode === "screenshot"
-      ? <img src={preview} alt="Captured screenshot" className="max-h-80 w-full rounded-md object-contain" />
+      ? shot && <RegionSelect key={preview} src={preview} full={shot.blob} onChoose={(blob, label) =>
+          onCapture(blob, label === "Full screenshot" ? `screenshot-${shot.at}.png` : `screenshot-${shot.at}-region.png`)} />
       : <video src={preview} controls playsInline aria-label="Captured screen recording" className="aspect-video w-full rounded-md object-contain" />)}
   </div>;
 }

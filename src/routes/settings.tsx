@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
@@ -26,6 +27,9 @@ function SettingsPage() {
   const [blossom, setBlossom] = useState(v.settings.blossom.join("\n"));
   const [showKey, setShowKey] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [duress, setDuress] = useState("");
+  const [duress2, setDuress2] = useState("");
+  const [savingDuress, setSavingDuress] = useState(false);
   const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 
   return (
@@ -80,6 +84,51 @@ function SettingsPage() {
           {showKey ? "Hide recovery key" : "Show recovery key"}
         </Button>
         {showKey && <p className="hash select-all rounded-md border border-seal/50 bg-card p-3 text-foreground">{v.exportNsec()}</p>}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg">Duress passcode</h2>
+        <p className="text-sm text-muted-foreground">
+          If someone forces you to unlock Receipts, enter this passcode instead. It opens a separate, empty vault
+          that works normally. Your real receipts stay hidden and untouched. Use a passcode you won't mix up with your real one.
+        </p>
+        <p className="text-sm">{v.hasDuress ? "A duress passcode is set." : "No duress passcode is set."}</p>
+        <form
+          className="grid gap-3 sm:grid-cols-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (duress.length < 8) { toast.error("Use at least 8 characters"); return; }
+            if (duress !== duress2) { toast.error("The passcodes don't match"); return; }
+            setSavingDuress(true);
+            try {
+              await v.setDuress(duress);
+              setDuress("");
+              setDuress2("");
+              toast.success("Duress passcode saved");
+            } catch (err) {
+              toast.error((err as Error).message);
+            } finally {
+              setSavingDuress(false);
+            }
+          }}
+        >
+          <div className="space-y-2">
+            <Label htmlFor="duress">{v.hasDuress ? "New duress passcode" : "Duress passcode"}</Label>
+            <Input id="duress" type="password" autoComplete="new-password" value={duress} onChange={(e) => setDuress(e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="duress2">Confirm duress passcode</Label>
+            <Input id="duress2" type="password" autoComplete="new-password" value={duress2} onChange={(e) => setDuress2(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap gap-2 sm:col-span-2">
+            <Button type="submit" disabled={savingDuress}>{savingDuress ? "Saving…" : "Save duress passcode"}</Button>
+            {v.hasDuress && (
+              <Button type="button" variant="secondary" onClick={() => v.setDuress(null).then(() => toast.success("Duress passcode removed"))}>
+                Remove duress passcode
+              </Button>
+            )}
+          </div>
+        </form>
       </section>
 
       <section className="space-y-3 rounded-md border border-destructive/50 p-4">

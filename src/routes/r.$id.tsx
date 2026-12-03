@@ -84,6 +84,21 @@ function Detail() {
         {url && r.kind === "file" && <p className="p-4 text-sm">{r.file.name}</p>}
       </div>
 
+      {r.kind === "image" && (
+        <section className="mt-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg">Text in this image</h2>
+            <Button size="sm" variant="secondary" disabled={v.reading.has(r.id)} onClick={() => v.readText(r.id)}>
+              {v.reading.has(r.id) ? "Reading text…" : r.ocrText !== undefined ? "Read again" : "Read text"}
+            </Button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">Read on this device only, so you can search for it. The image is never sent anywhere to do this.</p>
+          {r.ocrText
+            ? <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.ocrText}</pre>
+            : r.ocrText === "" && <p className="mt-2 text-sm text-muted-foreground">No readable text was found.</p>}
+        </section>
+      )}
+
       {r.notes && (
         <section className="mt-6">
           <h2 className="text-lg">In my words</h2>

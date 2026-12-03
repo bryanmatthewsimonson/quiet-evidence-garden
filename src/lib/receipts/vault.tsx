@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openDB, type IDBPDatabase } from "idb";
 import { generateSecretKey, getPublicKey, nip19 } from "nostr-tools";
 import MiniSearch from "minisearch";
@@ -15,6 +15,7 @@ import {
   toB64,
 } from "./crypto";
 import { stampDigest } from "./ots";
+import { ocrImage, stopOcr } from "./ocr";
 import { downloadBlob, fetchAttestations, publishAttestation, signAttestation, uploadBlob } from "./nostr";
 import { DEFAULT_SETTINGS, kindFromMime, type Category, type Receipt, type Settings } from "./types";
 
@@ -25,16 +26,32 @@ interface VaultMeta {
   encSk: string;
 }
 
-let dbp: Promise<IDBPDatabase> | null = null;
-function db() {
-  dbp ??= openDB("receipts-vault", 1, {
-    upgrade(d) {
-      d.createObjectStore("meta");
-      d.createObjectStore("records");
-      d.createObjectStore("files");
-    },
-  });
-  return dbp;
+/** Real vault. A duress passcode opens a separate, fully working vault under DECOY. */
+const MAIN = "receipts-vault";
+const DECOY = "receipts-cache";
+const dbs = new Map<string, Promise<IDBPDatabase>>();
+function db(name = MAIN) {
+  let p = dbs.get(name);
+  if (!p) {
+    p = openDB(name, 1, {
+      upgrade(d) {
+        d.createObjectStore("meta");
+        d.createObjectStore("records");
+        d.createObjectStore("files");
+      },
+    });
+    dbs.set(name, p);
+  }
+  return p;
+}
+
+async function tryOpen(passcode: string, meta: VaultMeta) {
+  try {
+    const key = await deriveKey(passcode, fromB64(meta.salt));
+    return { key, secret: await aesDecrypt(key, fromB64(meta.encSk)) };
+  } catch {
+    return null;
+  }
 }
 
 export interface NewReceiptInput {
@@ -67,6 +84,10 @@ interface VaultCtx {
   search: (q: string) => string[] | null;
   exportNsec: () => string;
   wipe: () => Promise<void>;
+  reading: Set<string>;
+  readText: (id: string) => Promise<void>;
+  hasDuress: boolean;
+  setDuress: (passcode: string | null) => Promise<void>;
 }
 
 const Ctx = createContext<VaultCtx | null>(null);
@@ -84,6 +105,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [syncing, setSyncing] = useState<Set<string>>(new Set());
+  const [reading, setReading] = useState<Set<string>>(new Set());
+  const [duressSet, setDuressSet] = useState(false);
+  const space = useRef(MAIN);
+  const mkRef = useRef<CryptoKey | null>(null);
+  const store = () => db(space.current);
 
   useEffect(() => {
     (async () => {
@@ -91,12 +117,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const meta = await d.get("meta", "vault");
       const s = await d.get("meta", "settings");
       if (s) setSettings(s as Settings);
+      setDuressSet(!!(await d.get("meta", "duress")));
       setStatus(meta ? "locked" : "new");
     })();
   }, []);
 
   const loadAll = useCallback(async (key: CryptoKey) => {
-    const d = await db();
+    const d = await store();
     const blobs = (await d.getAll("records")) as Uint8Array[];
     const list = await Promise.all(blobs.map((b) => decryptJson<Receipt>(key, b)));
     list.sort((a, b) => b.incidentAt - a.incidentAt);
@@ -106,7 +133,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const putRecord = useCallback(
     async (r: Receipt, key = mk) => {
       if (!key) throw new Error("locked");
-      const d = await db();
+      // Work finishing after lock (or in the other vault) must not leak back in.
+      if (key !== mkRef.current) return;
+      const d = await store();
       await d.put("records", await encryptJson(key, r), r.id);
       setReceipts((prev) => {
         const next = [r, ...prev.filter((p) => p.id !== r.id)];
@@ -128,6 +157,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const key = await deriveKey(passcode, salt);
     const meta: VaultMeta = { salt: toB64(salt), encSk: toB64(await aesEncrypt(key, secret)) };
     await (await db()).put("meta", meta, "vault");
+    space.current = MAIN;
+    mkRef.current = key;
     setSk(secret);
     setMk(key);
     setReceipts([]);
@@ -137,23 +168,29 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const unlock = useCallback(
     async (passcode: string) => {
-      const meta = (await (await db()).get("meta", "vault")) as VaultMeta;
-      try {
-        const key = await deriveKey(passcode, fromB64(meta.salt));
-        const secret = await aesDecrypt(key, fromB64(meta.encSk));
-        setSk(secret);
-        setMk(key);
-        await loadAll(key);
-        setStatus("unlocked");
-        return true;
-      } catch {
-        return false;
-      }
+      const d = await db();
+      const meta = (await d.get("meta", "vault")) as VaultMeta;
+      const duress = (await d.get("meta", "duress")) as VaultMeta | undefined;
+      // Always run two key derivations so timing doesn't reveal whether a duress passcode exists.
+      const [real, fake] = await Promise.all([tryOpen(passcode, meta), tryOpen(passcode, duress ?? meta)]);
+      const hit = real ?? (duress ? fake : null);
+      if (!hit) return false;
+      space.current = real ? MAIN : DECOY;
+      mkRef.current = hit.key;
+      setSk(hit.secret);
+      setMk(hit.key);
+      await loadAll(hit.key);
+      setStatus("unlocked");
+      return true;
     },
     [loadAll],
   );
 
   const lock = useCallback(() => {
+    mkRef.current = null;
+    space.current = MAIN;
+    void stopOcr();
+    setReading(new Set());
     setSk(null);
     setMk(null);
     setReceipts([]);
@@ -169,7 +206,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     async (r: Receipt, key: CryptoKey, secret: Uint8Array, s: Settings) => {
       setSyncing((p) => new Set(p).add(r.id));
       try {
-        const d = await db();
+        const d = await store();
         const blob = (await d.get("files", r.file.encSha256)) as Uint8Array | undefined;
         let next = { ...r };
         if (blob) {
@@ -184,6 +221,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const relays = await publishAttestation(secret, signed, s.relays);
         next = { ...next, signedEvent: JSON.stringify(signed), relays };
         await putRecord(next, key);
+        return next;
       } finally {
         setSyncing((p) => {
           const n = new Set(p);
@@ -214,7 +252,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const { key, raw } = await newFileKey();
       const enc = await aesEncrypt(key, bytes);
       const encSha = await sha256Hex(enc);
-      await (await db()).put("files", enc, encSha);
+      await (await store()).put("files", enc, encSha);
       const kind = kindFromMime(type, name);
       let text = input.text;
       if (!text && (kind === "text" || kind === "email") && bytes.length < 2_000_000) {
@@ -234,9 +272,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         file: { name, type, size: bytes.length, encSha256: encSha, keyB64: toB64(raw), servers: [] },
       };
       await putRecord(r);
-      void sync(r, mk, sk, settings);
+      const vaultKey = mk;
+      void sync(r, mk, sk, settings)
+        .catch(() => r)
+        .then((next) => runOcr(next, vaultKey));
       return r;
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [mk, sk, settings, putRecord, sync],
   );
 
@@ -249,7 +291,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   );
 
   const deleteReceipt = useCallback(async (id: string) => {
-    const d = await db();
+    const d = await store();
     const r = receipts.find((x) => x.id === id);
     await d.delete("records", id);
     if (r) await d.delete("files", r.file.encSha256);
@@ -258,7 +300,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const getFile = useCallback(
     async (r: Receipt) => {
-      const d = await db();
+      const d = await store();
       let blob = (await d.get("files", r.file.encSha256)) as Uint8Array | undefined;
       if (!blob) {
         const fetched = await downloadBlob(
@@ -273,6 +315,58 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [settings],
   );
+
+  /** Read text out of an image on this device and store it for local search only. */
+  const runOcr = useCallback(
+    async (r: Receipt, key: CryptoKey) => {
+      if (r.kind !== "image" || key !== mkRef.current) return;
+      setReading((p) => new Set(p).add(r.id));
+      try {
+        const bytes = await getFile(r);
+        if (!bytes || key !== mkRef.current) return;
+        const ocrText = await ocrImage(bytes, r.file.type);
+        await putRecord({ ...r, ocrText }, key);
+      } catch {
+        // OCR is best-effort; the evidence itself is already saved.
+      } finally {
+        setReading((p) => {
+          const n = new Set(p);
+          n.delete(r.id);
+          return n;
+        });
+      }
+    },
+    [getFile, putRecord],
+  );
+
+  const readText = useCallback(
+    async (id: string) => {
+      const r = receipts.find((x) => x.id === id);
+      if (r && mk) await runOcr(r, mk);
+    },
+    [receipts, mk, runOcr],
+  );
+
+  const setDuress = useCallback(async (passcode: string | null) => {
+    // Inside the decoy vault this is a silent no-op so the screen behaves normally.
+    if (space.current !== MAIN) return;
+    const d = await db();
+    const decoy = await db(DECOY);
+    await Promise.all([decoy.clear("records"), decoy.clear("files")]);
+    if (passcode === null) {
+      await d.delete("meta", "duress");
+      setDuressSet(false);
+      return;
+    }
+    if (await tryOpen(passcode, (await d.get("meta", "vault")) as VaultMeta)) {
+      throw new Error("The duress passcode must be different from your real passcode.");
+    }
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveKey(passcode, salt);
+    const meta: VaultMeta = { salt: toB64(salt), encSk: toB64(await aesEncrypt(key, generateSecretKey())) };
+    await d.put("meta", meta, "duress");
+    setDuressSet(true);
+  }, []);
 
   const saveSettings = useCallback(async (s: Settings) => {
     await (await db()).put("meta", s, "settings");
@@ -294,7 +388,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const index = useMemo(() => {
     const ms = new MiniSearch<Receipt & { peopleText: string }>({
-      fields: ["title", "notes", "text", "peopleText", "category", "fileName"],
+      fields: ["title", "notes", "text", "ocrText", "peopleText", "category", "fileName"],
       extractField: (doc, field) =>
         field === "fileName" ? doc.file.name : (doc as unknown as Record<string, string>)[field],
       searchOptions: { prefix: true, fuzzy: 0.2, boost: { title: 2, peopleText: 2 } },
@@ -310,7 +404,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const wipe = useCallback(async () => {
     const d = await db();
-    await Promise.all([d.clear("records"), d.clear("files"), d.clear("meta")]);
+    const decoy = await db(DECOY);
+    await Promise.all([d.clear("records"), d.clear("files"), d.clear("meta"), decoy.clear("records"), decoy.clear("files")]);
+    mkRef.current = null;
+    space.current = MAIN;
+    setDuressSet(false);
     setSk(null);
     setMk(null);
     setReceipts([]);
@@ -336,6 +434,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     search,
     exportNsec: () => (sk ? nip19.nsecEncode(sk) : ""),
     wipe,
+    reading,
+    readText,
+    hasDuress: duressSet && space.current === MAIN,
+    setDuress,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

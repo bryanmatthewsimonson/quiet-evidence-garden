@@ -58,3 +58,34 @@ export function captureError(error: unknown): string {
   }
   return error instanceof Error ? error.message : "Could not start capture.";
 }
+export interface Region { x: number; y: number; width: number; height: number }
+
+/** Clamp a selection to the image and round to whole native pixels. */
+export function clampRegion(r: Region, maxW: number, maxH: number): Region {
+  const x = Math.max(0, Math.min(maxW, Math.round(r.x)));
+  const y = Math.max(0, Math.min(maxH, Math.round(r.y)));
+  return {
+    x,
+    y,
+    width: Math.max(0, Math.min(maxW - x, Math.round(r.width))),
+    height: Math.max(0, Math.min(maxH - y, Math.round(r.height))),
+  };
+}
+
+/** Lossless PNG of one region, copied pixel-for-pixel at native resolution (no scaling). */
+export async function cropPng(source: Blob, region: Region): Promise<Blob> {
+  const bitmap = await createImageBitmap(source);
+  const r = clampRegion(region, bitmap.width, bitmap.height);
+  if (r.width < 1 || r.height < 1) throw new Error("Select an area to keep first.");
+  const canvas = document.createElement("canvas");
+  canvas.width = r.width;
+  canvas.height = r.height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Cropping is unavailable.");
+  context.drawImage(bitmap, r.x, r.y, r.width, r.height, 0, 0, r.width, r.height);
+  bitmap.close();
+  return new Promise((resolve, reject) => canvas.toBlob(
+    (blob) => blob ? resolve(blob) : reject(new Error("Could not crop the screenshot.")),
+    "image/png",
+  ));
+}

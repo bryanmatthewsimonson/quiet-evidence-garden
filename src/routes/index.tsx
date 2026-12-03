@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
 import { exportPacket } from "@/lib/receipts/export";
+import { snippet } from "@/lib/receipts/ocr";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
 import { toast } from "sonner";
 
@@ -97,7 +98,7 @@ function Library() {
       <div className="flex flex-col gap-3 sm:flex-row">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Search everything — words, names, notes…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <Input className="pl-9" placeholder="Search everything — words, names, notes, text in screenshots…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <select className="h-9 rounded-md border bg-card px-3 text-sm" value={cat} onChange={(e) => setCat(e.target.value)}>
           <option value="all">All categories</option>
@@ -129,6 +130,7 @@ function Library() {
             <ol className="space-y-2 border-l pl-4">
               {items.map((r) => {
                 const Icon = KIND_ICON[r.kind];
+                const found = q.trim() && r.ocrText ? snippet(r.ocrText, q) : null;
                 return (
                   <li key={r.id} className="flex items-start gap-3 rounded-md border bg-card p-3 transition-colors hover:bg-accent">
                     <Checkbox className="mt-1" checked={selected.has(r.id)} onCheckedChange={() => toggle(r.id)} aria-label="Select for export" />
@@ -140,6 +142,7 @@ function Library() {
                           {new Date(r.incidentAt).toLocaleString()} · {CATEGORIES.find((c) => c.value === r.category)?.label}
                           {r.people.length > 0 && ` · ${r.people.join(", ")}`}
                         </p>
+                        {found && <p className="mt-1 line-clamp-2 text-xs"><span className="text-seal">Text in image:</span> {found}</p>}
                       </div>
                       <SyncBadge r={r} syncing={v.syncing.has(r.id)} />
                     </Link>
