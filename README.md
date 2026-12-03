@@ -108,4 +108,14 @@ does **not** automatically publish the source repository. Share the repository
 URL with users so they can audit, fork and independently deploy it. Never include
 vault data, secret recovery keys, `.env` files or browser profiles in source.
 
+## Brand assets
+
+The logo lives in `public/brand/` (transparent PNG). Derived icons are
+`public/favicon.png` (browser tab), `public/icons/receipts-180.png`
+(home screen), `public/icons/receipts-192.png`, `public/icons/receipts-512.png`
+and `public/icons/receipts-maskable-512.png` (installed app). Regenerate them
+from the logo after changing it, padding rather than stretching so the mark
+keeps its proportions. Third-party font and engine licenses are in
+`public/licenses/`.
+
 See [LICENSE](LICENSE) for the MIT terms.

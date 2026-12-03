@@ -25,6 +25,7 @@ export default defineConfig({
       icons: [
         { src: "/icons/receipts-192.png", sizes: "192x192", type: "image/png" },
         { src: "/icons/receipts-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+        { src: "/icons/receipts-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
       ],
     },
     workbox: {
