@@ -16,6 +16,7 @@
 
 # Brand and icons
 - [x] Use the plain shield-with-checkmark as the brand mark everywhere: header, browser tab icon, home-screen icon and install icons.
+- [x] Optional donation link to the maintainer's Buy Me a Coffee page in Settings and the library footer, as a plain link with no third-party embed script.
 
 # Offline and open source
 - [x] Configure guarded offline installation with bundled fonts and OCR resources.

@@ -24,3 +24,4 @@
 - SafetyEffects handles notification dismissal on lock and the double-Escape quick-hide shortcut outside Gate so safety cleanup also runs on the locked screen.
 - Cases are names stored on each Receipt (`cases`), so they're encrypted and backed up with the receipt and survive restore; case timelines/exports derive from receipts in src/lib/receipts/cases.ts rather than a separate store.
 - Restore tracks the relays that actually returned each gift-wrap and merges confirmations into existing receipts; backup status treats file and record confirmations independently to avoid claiming partial backups are local-only.
+- Donations are a plain link to the maintainer's Buy Me a Coffee page (src/components/receipts/Donate.tsx); never load the vendor's embed script, because a third-party CDN call from every page leaks visitor traffic and breaks offline use.

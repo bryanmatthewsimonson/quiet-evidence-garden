@@ -10,6 +10,7 @@ import { CATEGORIES } from "@/lib/receipts/types";
 import { exportPacket } from "@/lib/receipts/export";
 import { snippet } from "@/lib/receipts/ocr";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
+import { DonateFooter } from "@/components/receipts/Donate";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/")({
@@ -90,6 +91,7 @@ function Library() {
         <Button asChild className="mt-8">
           <Link to="/new">Add your first receipt</Link>
         </Button>
+        <DonateFooter className="text-left" />
       </main>
     );
 
@@ -155,6 +157,8 @@ function Library() {
           </section>
         ))}
       </div>
+
+      <DonateFooter />
     </main>
   );
 }

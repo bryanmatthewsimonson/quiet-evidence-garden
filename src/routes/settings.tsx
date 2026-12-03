@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
+import { SupportSection } from "@/components/receipts/Donate";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -130,6 +131,8 @@ function SettingsPage() {
           </div>
         </form>
       </section>
+
+      <SupportSection />
 
       <section className="space-y-3 rounded-md border border-destructive/50 p-4">
         <h2 className="text-lg text-destructive">Erase this device</h2>
