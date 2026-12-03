@@ -8,6 +8,7 @@ import { CATEGORIES } from "@/lib/receipts/types";
 import { sha256Hex, fromB64 } from "@/lib/receipts/crypto";
 import { download, safeName } from "@/lib/receipts/export";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
+import type { TranscribeProgress } from "@/lib/receipts/transcribe";
 
 export const Route = createFileRoute("/r/$id")({
   head: () => ({
@@ -22,6 +23,11 @@ export const Route = createFileRoute("/r/$id")({
   }),
   component: Detail,
 });
+
+function transcribeLabel(p: TranscribeProgress | undefined) {
+  if (p?.stage === "loading") return `Getting speech model… ${p.pct}%`;
+  return "Transcribing…";
+}
 
 function Detail() {
   const { id } = Route.useParams();
@@ -96,6 +102,29 @@ function Detail() {
           {r.ocrText
             ? <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.ocrText}</pre>
             : r.ocrText === "" && <p className="mt-2 text-sm text-muted-foreground">No readable text was found.</p>}
+        </section>
+      )}
+
+      {(r.kind === "audio" || r.kind === "video") && (
+        <section className="mt-6">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg">What was said</h2>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={v.reading.has(r.id)}
+              onClick={() => v.readText(r.id).catch(() => toast.error("Couldn't transcribe this recording. Check your connection the first time, then try again."))}
+            >
+              {v.reading.has(r.id) ? transcribeLabel(v.transcribing.get(r.id)) : r.transcript !== undefined ? "Transcribe again" : "Transcribe"}
+            </Button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Transcribed on this device only, so you can search for what was said. The recording is never sent anywhere to do this.
+            {r.transcript === undefined && " The first time, your browser downloads a speech model (about 40 MB) and keeps it for offline use."}
+          </p>
+          {r.transcript
+            ? <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.transcript}</pre>
+            : r.transcript === "" && <p className="mt-2 text-sm text-muted-foreground">No speech was found.</p>}
         </section>
       )}
 

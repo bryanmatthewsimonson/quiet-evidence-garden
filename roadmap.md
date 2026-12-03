@@ -7,6 +7,7 @@
 - [x] Single .zip evidence dossier: report, manifest.json, SHA256SUMS.txt, originals, .ots proofs.
 - [x] On-device OCR of images with search and "Text in image" snippets.- [x] Screenshot region selection (native-pixel crop).
 - [x] Duress passcode opening a separate decoy vault.
+- [x] On-device transcription of audio/video with timestamped transcripts, search snippets and dossier export.
 
 # Brand and icons
 - [x] Use the plain shield-with-checkmark as the brand mark everywhere: header, browser tab icon, home-screen icon and install icons.

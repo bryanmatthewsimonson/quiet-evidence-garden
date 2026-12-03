@@ -16,6 +16,7 @@ import {
 } from "./crypto";
 import { stampDigest } from "./ots";
 import { ocrImage, stopOcr } from "./ocr";
+import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
 import { downloadBlob, fetchAttestations, publishAttestation, signAttestation, uploadBlob } from "./nostr";
 import { DEFAULT_SETTINGS, kindFromMime, type Category, type Receipt, type Settings } from "./types";
 
@@ -86,6 +87,8 @@ interface VaultCtx {
   wipe: () => Promise<void>;
   reading: Set<string>;
   readText: (id: string) => Promise<void>;
+  /** Live progress of on-device transcription, by receipt id */
+  transcribing: Map<string, TranscribeProgress>;
   hasDuress: boolean;
   setDuress: (passcode: string | null) => Promise<void>;
 }
@@ -106,6 +109,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [syncing, setSyncing] = useState<Set<string>>(new Set());
   const [reading, setReading] = useState<Set<string>>(new Set());
+  const [transcribing, setTranscribing] = useState<Map<string, TranscribeProgress>>(new Map());
+  const asrUsed = useRef(false);
   const [duressSet, setDuressSet] = useState(false);
   const space = useRef(MAIN);
   const mkRef = useRef<CryptoKey | null>(null);
@@ -190,7 +195,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     mkRef.current = null;
     space.current = MAIN;
     void stopOcr();
+    stopTranscriber();
     setReading(new Set());
+    setTranscribing(new Map());
     setSk(null);
     setMk(null);
     setReceipts([]);
@@ -318,19 +325,36 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   /** Read text out of an image on this device and store it for local search only. */
   const runOcr = useCallback(
-    async (r: Receipt, key: CryptoKey) => {
-      if (r.kind !== "image" || key !== mkRef.current) return;
+    async (r: Receipt, key: CryptoKey, manual = false) => {
+      const speech = r.kind === "audio" || r.kind === "video";
+      if ((r.kind !== "image" && !speech) || key !== mkRef.current) return;
+      // Transcribe new recordings automatically only once the speech model has been fetched by choice.
+      if (speech && !manual && !asrUsed.current) return;
       setReading((p) => new Set(p).add(r.id));
       try {
         const bytes = await getFile(r);
         if (!bytes || key !== mkRef.current) return;
-        const ocrText = await ocrImage(bytes, r.file.type);
-        await putRecord({ ...r, ocrText }, key);
-      } catch {
-        // OCR is best-effort; the evidence itself is already saved.
+        if (speech) {
+          asrUsed.current = true;
+          const transcript = await transcribe(bytes, (p) => {
+            if (key === mkRef.current) setTranscribing((m) => new Map(m).set(r.id, p));
+          });
+          if (key === mkRef.current) await putRecord({ ...r, transcript }, key);
+        } else {
+          const ocrText = await ocrImage(bytes, r.file.type);
+          await putRecord({ ...r, ocrText }, key);
+        }
+      } catch (e) {
+        // Best-effort; the evidence itself is already saved. Report it only when asked for directly.
+        if (manual && key === mkRef.current) throw e;
       } finally {
         setReading((p) => {
           const n = new Set(p);
+          n.delete(r.id);
+          return n;
+        });
+        setTranscribing((m) => {
+          const n = new Map(m);
           n.delete(r.id);
           return n;
         });
@@ -342,7 +366,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const readText = useCallback(
     async (id: string) => {
       const r = receipts.find((x) => x.id === id);
-      if (r && mk) await runOcr(r, mk);
+      if (r && mk) await runOcr(r, mk, true);
     },
     [receipts, mk, runOcr],
   );
@@ -388,7 +412,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const index = useMemo(() => {
     const ms = new MiniSearch<Receipt & { peopleText: string }>({
-      fields: ["title", "notes", "text", "ocrText", "peopleText", "category", "fileName"],
+      fields: ["title", "notes", "text", "ocrText", "transcript", "peopleText", "category", "fileName"],
       extractField: (doc, field) =>
         field === "fileName" ? doc.file.name : (doc as unknown as Record<string, string>)[field],
       searchOptions: { prefix: true, fuzzy: 0.2, boost: { title: 2, peopleText: 2 } },
@@ -436,6 +460,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     wipe,
     reading,
     readText,
+    transcribing,
     hasDuress: duressSet && space.current === MAIN,
     setDuress,
   };

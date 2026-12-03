@@ -29,6 +29,7 @@ export function buildReport(items: Receipt[], npub: string): string {
       return `<section><h2>${esc(r.title)}</h2>
 <p class="m">${new Date(r.incidentAt).toLocaleString()} · ${esc(cat)} · ${esc(r.kind)}${r.people.length ? " · " + esc(r.people.join(", ")) : ""}</p>
 ${r.notes ? `<p>${esc(r.notes).replace(/\n/g, "<br>")}</p>` : ""}
+${r.transcript ? `<h3>Transcript (machine-generated on device)</h3><blockquote>${esc(r.transcript).replace(/\n/g, "<br>")}</blockquote>` : ""}
 ${r.kind === "text" && r.text ? `<blockquote>${esc(r.text).replace(/\n/g, "<br>")}</blockquote>` : ""}
 <dl><dt>Original file</dt><dd>evidence/${esc(safeName(r))} (${r.file.size.toLocaleString()} bytes)</dd>
 <dt>SHA-256</dt><dd><code>${r.sha256}</code></dd>
@@ -76,6 +77,7 @@ export async function buildDossier(
       kind: r.kind,
       people: r.people,
       notes: r.notes,
+      ...(r.transcript ? { transcript: r.transcript } : {}),
       incidentAt: new Date(r.incidentAt).toISOString(),
       recordedAt: new Date(r.createdAt).toISOString(),
       file: bytes ? `evidence/${name}` : null,

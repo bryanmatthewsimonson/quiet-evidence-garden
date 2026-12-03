@@ -22,3 +22,11 @@ for (const font of ["newsreader", "ibm-plex-sans", "ibm-plex-mono"]) {
   const folder = dirname(require.resolve(`@fontsource/${font}/package.json`));
   copyFileSync(join(folder, "LICENSE"), `public/licenses/${font}-OFL.txt`);
 }
+// On-device transcription engine (speech model weights are fetched once and cached by the browser).
+mkdirSync("public/asr", { recursive: true });
+const ort = "node_modules/onnxruntime-web";
+for (const name of ["ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm"]) {
+  copyFileSync(join(ort, "dist", name), join("public/asr", name));
+}
+const hf = "node_modules/@huggingface/transformers";
+copyFileSync(join(hf, "LICENSE"), "public/licenses/transformers-js-Apache-2.0.txt");
