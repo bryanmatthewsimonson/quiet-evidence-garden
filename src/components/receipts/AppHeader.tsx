@@ -1,5 +1,6 @@
+import { BrandMark } from "./BrandMark";
 import { Link } from "@tanstack/react-router";
-import { EyeOff, Lock, Plus, Settings, ShieldCheck } from "lucide-react";
+import { EyeOff, Lock, Plus, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVault } from "@/lib/receipts/vault";
 
@@ -9,7 +10,7 @@ export function AppHeader() {
     <header className="sticky top-0 z-20 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3">
         <Link to="/" className="mr-auto flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5 text-seal" />
+          <BrandMark className="h-6 w-6" />
           <span className="font-serif text-xl">Receipts</span>
         </Link>
         <Button asChild size="sm">

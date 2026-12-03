@@ -1,5 +1,6 @@
+import { BrandMark } from "./BrandMark";
 import { useState, type ReactNode } from "react";
-import { ShieldCheck, Lock, KeyRound } from "lucide-react";
+import { Lock, KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,9 +29,7 @@ function Shell({ children }: { children: ReactNode }) {
 function Mark() {
   return (
     <div className="mb-8 flex items-center gap-3">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full border border-seal text-seal">
-        <ShieldCheck className="h-5 w-5" />
-      </div>
+      <BrandMark className="h-9 w-9" />
       <span className="font-serif text-2xl">Receipts</span>
     </div>
   );
