@@ -9,6 +9,10 @@
 - [x] Duress passcode opening a separate decoy vault.
 - [x] On-device transcription of audio/video with timestamped transcripts, search snippets and dossier export.
 
+# Safety and cases
+- [x] Disguise mode: notes-app camouflage (tab title/icon, fake locked screen, passcode via search) and double-Esc panic lock.
+- [x] Case builder: add receipts to named cases, oldest-first timeline with gaps, people and trend, one-file case dossier export.
+
 # Brand and icons
 - [x] Use the plain shield-with-checkmark as the brand mark everywhere: header, browser tab icon, home-screen icon and install icons.
 

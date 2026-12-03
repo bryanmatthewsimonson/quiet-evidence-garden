@@ -21,7 +21,7 @@ export function safeName(r: Receipt) {
 }
 
 /** A printable timeline report listing every item with its fingerprint and proofs. */
-export function buildReport(items: Receipt[], npub: string): string {
+export function buildReport(items: Receipt[], npub: string, caseName?: string): string {
   const sorted = [...items].sort((a, b) => a.incidentAt - b.incidentAt);
   const rows = sorted
     .map((r) => {
@@ -43,7 +43,7 @@ ${r.kind === "text" && r.text ? `<blockquote>${esc(r.text).replace(/\n/g, "<br>"
 h1{margin-bottom:0}section{border-top:1px solid #ccc;padding:16px 0;page-break-inside:avoid}
 .m{color:#555;font-size:13px}code{font-size:11px;word-break:break-all}dt{font-weight:bold;font-size:12px}
 dd{margin:0 0 6px 0;font-size:13px}blockquote{border-left:3px solid #999;margin:8px 0;padding-left:12px}</style></head>
-<body><h1>Evidence dossier — chain of custody &amp; timeline</h1><p class="m">Generated ${new Date().toISOString()} · ${sorted.length} items · Signer ${esc(npub)}</p>
+<body><h1>Evidence dossier — chain of custody &amp; timeline</h1>${caseName ? `<p><b>Case:</b> ${esc(caseName)}</p>` : ""}<p class="m">Generated ${new Date().toISOString()} · ${sorted.length} items · Signer ${esc(npub)}</p>
 <p class="m">Each original file is in the evidence folder and listed in manifest.json and SHA256SUMS.txt. Anyone can recompute its SHA-256 fingerprint to confirm it is unchanged, and check the .ots proof at opentimestamps.org to confirm when it existed.</p>
 ${rows}</body></html>`;
 }
@@ -54,6 +54,7 @@ export async function buildDossier(
   npub: string,
   getFile: (r: Receipt) => Promise<Uint8Array | null>,
   now = new Date(),
+  caseName?: string,
 ): Promise<{ zip: Uint8Array; missing: Receipt[] }> {
   const sorted = [...items].sort((a, b) => a.incidentAt - b.incidentAt);
   const files: Record<string, Uint8Array> = {};
@@ -89,8 +90,8 @@ export async function buildDossier(
       nostrEventId: r.signedEvent ? (JSON.parse(r.signedEvent) as { id: string }).id : null,
     });
   }
-  files["report.html"] = strToU8(buildReport(sorted, npub));
-  files["manifest.json"] = strToU8(JSON.stringify({ generatedAt: now.toISOString(), signer: npub, count: sorted.length, items: entries }, null, 2));
+  files["report.html"] = strToU8(buildReport(sorted, npub, caseName));
+  files["manifest.json"] = strToU8(JSON.stringify({ generatedAt: now.toISOString(), signer: npub, ...(caseName ? { case: caseName } : {}), count: sorted.length, items: entries }, null, 2));
   files["SHA256SUMS.txt"] = strToU8(sums.join("\n") + "\n");
   files["README.txt"] = strToU8(
     "Receipts evidence dossier\n\nreport.html - printable timeline and chain of custody\nmanifest.json - machine-readable index\nSHA256SUMS.txt - verify with: sha256sum -c SHA256SUMS.txt\nevidence/ - original files, unaltered\nproofs/ - OpenTimestamps proofs; verify at https://opentimestamps.org\n",
@@ -104,8 +105,10 @@ export async function exportPacket(
   items: Receipt[],
   npub: string,
   getFile: (r: Receipt) => Promise<Uint8Array | null>,
+  caseName?: string,
 ) {
-  const { zip, missing } = await buildDossier(items, npub, getFile);
-  download(`evidence-dossier-${new Date().toISOString().slice(0, 10)}.zip`, zip, "application/zip");
+  const { zip, missing } = await buildDossier(items, npub, getFile, new Date(), caseName);
+  const tag = caseName ? `case-${caseName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-` : "";
+  download(`evidence-dossier-${tag}${new Date().toISOString().slice(0, 10)}.zip`, zip, "application/zip");
   return { missing: missing.length };
 }

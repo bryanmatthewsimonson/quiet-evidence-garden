@@ -8,6 +8,7 @@ import { CATEGORIES } from "@/lib/receipts/types";
 import { sha256Hex, fromB64 } from "@/lib/receipts/crypto";
 import { download, safeName } from "@/lib/receipts/export";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
+import { CasePicker } from "@/components/receipts/CasePicker";
 import type { TranscribeProgress } from "@/lib/receipts/transcribe";
 
 export const Route = createFileRoute("/r/$id")({
@@ -134,6 +135,8 @@ function Detail() {
           <p className="mt-2 whitespace-pre-wrap text-sm">{r.notes}</p>
         </section>
       )}
+
+      <CasePicker id={r.id} current={r.cases ?? []} />
 
       <section className="mt-8 rounded-md border p-4">
         <h2 className="text-lg">Proof</h2>

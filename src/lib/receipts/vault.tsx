@@ -15,6 +15,8 @@ import {
   toB64,
 } from "./crypto";
 import { stampDigest } from "./ots";
+import { getLook } from "./disguise";
+import { normalizeCase } from "./cases";
 import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
 import { downloadBlob, fetchAttestations, publishAttestation, signAttestation, uploadBlob } from "./nostr";
@@ -76,6 +78,8 @@ interface VaultCtx {
   unlock: (passcode: string) => Promise<boolean>;
   lock: () => void;
   quickHide: () => void;
+  /** Replace the cases a receipt belongs to; re-backs it up in the background. */
+  setCases: (id: string, cases: string[]) => Promise<void>;
   addReceipt: (input: NewReceiptInput) => Promise<Receipt>;
   deleteReceipt: (id: string) => Promise<void>;
   resync: (id: string) => Promise<void>;
@@ -206,6 +210,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const quickHide = useCallback(() => {
     lock();
+    // With the disguise on, locking already shows the notes screen, so stay put.
+    if (getLook() === "notes") return;
     window.location.replace("https://www.google.com/search?q=weather+today");
   }, [lock]);
 
@@ -287,6 +293,18 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [mk, sk, settings, putRecord, sync],
+  );
+
+  const setCases = useCallback(
+    async (id: string, cases: string[]) => {
+      const r = receipts.find((x) => x.id === id);
+      if (!r || !mk || !sk) return;
+      const clean = [...new Set(cases.map(normalizeCase).filter(Boolean))];
+      const next: Receipt = { ...r, cases: clean };
+      await putRecord(next, mk);
+      void sync(next, mk, sk, settings).catch(() => undefined);
+    },
+    [receipts, mk, sk, settings, putRecord, sync],
   );
 
   const resync = useCallback(
@@ -449,6 +467,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     unlock,
     lock,
     quickHide,
+    setCases,
     addReceipt,
     deleteReceipt,
     resync,

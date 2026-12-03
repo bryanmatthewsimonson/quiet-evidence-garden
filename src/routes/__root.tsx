@@ -16,6 +16,7 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { VaultProvider } from "@/lib/receipts/vault";
 import { Gate } from "@/components/receipts/Gate";
 import { AppHeader } from "@/components/receipts/AppHeader";
+import { DisguiseEffects } from "@/components/receipts/Disguise";
 import { Toaster } from "@/components/ui/sonner";
 import { initializeOffline } from "@/lib/pwa";
 import "@fontsource/ibm-plex-sans/latin-400.css";
@@ -131,6 +132,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <ClientOnly fallback={<div className="min-h-screen" />}>
         <VaultProvider>
+          <DisguiseEffects />
           <Gate>
             <AppHeader />
             <Outlet />

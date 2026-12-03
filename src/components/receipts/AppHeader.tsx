@@ -1,6 +1,6 @@
 import { BrandMark } from "./BrandMark";
 import { Link } from "@tanstack/react-router";
-import { EyeOff, Lock, Plus, Settings } from "lucide-react";
+import { EyeOff, FolderOpen, Lock, Plus, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useVault } from "@/lib/receipts/vault";
 
@@ -16,6 +16,11 @@ export function AppHeader() {
         <Button asChild size="sm">
           <Link to="/new">
             <Plus className="h-4 w-4" /> <span className="hidden sm:inline">Add receipt</span>
+          </Link>
+        </Button>
+        <Button asChild size="sm" variant="ghost">
+          <Link to="/cases" aria-label="Cases">
+            <FolderOpen className="h-4 w-4" /> <span className="hidden sm:inline">Cases</span>
           </Link>
         </Button>
         <Button asChild size="icon" variant="ghost" aria-label="Settings">

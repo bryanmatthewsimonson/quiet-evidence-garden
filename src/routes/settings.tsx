@@ -6,6 +6,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
+import { setLook, useLook } from "@/lib/receipts/disguise";
+import { Switch } from "@/components/ui/switch";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -86,6 +88,8 @@ function SettingsPage() {
         {showKey && <p className="hash select-all rounded-md border border-seal/50 bg-card p-3 text-foreground">{v.exportNsec()}</p>}
       </section>
 
+      <DisguiseSection />
+
       <section className="space-y-3">
         <h2 className="text-lg">Duress passcode</h2>
         <p className="text-sm text-muted-foreground">
@@ -146,5 +150,28 @@ function SettingsPage() {
         </Button>
       </section>
     </main>
+  );
+}
+
+function DisguiseSection() {
+  const look = useLook();
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg">Disguise</h2>
+      <p className="text-sm text-muted-foreground">
+        Make Receipts look like a plain notes app. The browser tab shows "Notes" with a notepad icon, and
+        when locked you see a few harmless notes instead of a passcode screen.
+      </p>
+      <label className="flex items-center gap-3 text-sm">
+        <Switch checked={look === "notes"} onCheckedChange={(c) => setLook(c ? "notes" : "off")} aria-label="Disguise as a notes app" />
+        Disguise as a notes app
+      </label>
+      {look === "notes" && (
+        <p className="rounded-md border border-seal/40 p-3 text-sm">
+          To open Receipts, type your passcode into the notes <b>Search</b> box and press Enter. A wrong
+          passcode just shows "No matching notes". Press <b>Esc twice</b> at any time to lock instantly.
+        </p>
+      )}
+    </section>
   );
 }

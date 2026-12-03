@@ -86,3 +86,13 @@
   word-break: break-all;
   color: var(--color-muted-foreground);
 }
+
+/* Camouflage screen: deliberately unlike Receipts' dark ink theme. */
+.notes-disguise {
+  background: #fbfaf7;
+  color: #222;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.notes-disguise .notes-active {
+  background: #f5e7a8;
+}

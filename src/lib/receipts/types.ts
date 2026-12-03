@@ -44,6 +44,8 @@ export interface Receipt {
   /** Signed Nostr attestation event (JSON) */
   signedEvent?: string;
   relays?: string[];
+  /** Names of the cases this receipt belongs to */
+  cases?: string[];
 }
 
 export interface Settings {
