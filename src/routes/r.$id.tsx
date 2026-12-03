@@ -149,7 +149,11 @@ function Detail() {
         </div>
         <dl className="mt-4 space-y-3 text-sm">
           <div><dt className="text-muted-foreground">Fingerprint (SHA-256)</dt><dd className="hash">{r.sha256}</dd></div>
-          <div><dt className="text-muted-foreground">Bitcoin timestamp</dt><dd>{r.otsB64 ? "Submitted to OpenTimestamps — confirms within a few hours" : "Pending"}</dd></div>
+          <div>
+            <dt className="text-muted-foreground">OpenTimestamps</dt>
+            <dd>{r.otsB64 ? "Submission proof saved · Bitcoin confirmation not checked" : "No submission proof saved"}</dd>
+            {r.otsB64 && <dd className="mt-1 text-xs text-muted-foreground">Download the original and timestamp proof to check at opentimestamps.org. A saved submission proof alone does not establish Bitcoin confirmation.</dd>}
+          </div>
           <div><dt className="text-muted-foreground">Signed record</dt><dd className="hash">{signed ? signed.id : "Not yet published"}</dd></div>
           <div><dt className="text-muted-foreground">Encrypted copies</dt><dd>{r.file.servers.length} file servers · {r.relays?.length ?? 0} relays</dd></div>
         </dl>
@@ -160,7 +164,7 @@ function Detail() {
           <Download className="h-4 w-4" /> Original
         </Button>
         {r.otsB64 && (
-          <Button variant="secondary" onClick={() => download(safeName(r) + ".ots", fromB64(r.otsB64!), "application/octet-stream")}>
+          <Button variant="secondary" onClick={() => { if (r.otsB64) download(safeName(r) + ".ots", fromB64(r.otsB64), "application/octet-stream"); }}>
             <Download className="h-4 w-4" /> Timestamp proof
           </Button>
         )}
