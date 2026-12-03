@@ -23,6 +23,15 @@ const receipt: Receipt = {
 };
 
 describe("backup confirmations", () => {
+  it("never restores a remote confirmation claim without on-device verification", async () => {
+    const sk = generateSecretKey();
+    const signed = signAttestation(sk, { ...receipt, otsB64: "proof", otsVerification: { height: 358391, blockHash: "ab".repeat(32), blockTime: 1432827678000, verifiedAt: 1, proofSha256: "claimed", sources: [] } });
+    const wrap = wrapEvent({ kind: RECEIPT_KIND, content: JSON.stringify(signed), tags: [] }, sk, getPublicKey(sk));
+    mock.query.mockResolvedValue([wrap]);
+    const restored = await fetchAttestations(sk, []);
+    expect(restored[0]?.otsB64).toBe("proof");
+    expect(restored[0]?.otsVerification).toBeUndefined();
+  });
   it("marks restored receipts complete using only relays that returned the event", async () => {
     const sk = generateSecretKey();
     const signed = signAttestation(sk, receipt);

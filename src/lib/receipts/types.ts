@@ -9,6 +9,16 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number]["value"];
 export type ReceiptKind = "text" | "image" | "audio" | "video" | "email" | "file";
 
+export interface TimestampCheck { at: number; status: "checked" | "offline" | "error" }
+export interface BitcoinVerification {
+  height: number;
+  blockHash: string;
+  blockTime: number;
+  verifiedAt: number;
+  sources: string[];
+  proofSha256: string;
+}
+
 export interface ReceiptFile {
   name: string;
   type: string;
@@ -41,6 +51,9 @@ export interface Receipt {
   transcript?: string;
   /** base64 .ots proof */
   otsB64?: string;
+  /** Local verification only: never trust a remote claim of confirmation. */
+  otsVerification?: BitcoinVerification;
+  otsCheck?: TimestampCheck;
   /** Signed Nostr attestation event (JSON) */
   signedEvent?: string;
   relays?: string[];
@@ -51,9 +64,11 @@ export interface Receipt {
 export interface Settings {
   relays: string[];
   blossom: string[];
+  automaticTimestamps?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  automaticTimestamps: true,
   relays: ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net"],
   blossom: ["https://blossom.primal.net", "https://nostr.download", "https://blossom.band"],
 };

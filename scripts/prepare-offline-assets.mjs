@@ -15,6 +15,7 @@ for (const name of ["tesseract-core-lstm.wasm.js", "tesseract-core-simd-lstm.was
 }
 copyFileSync(join(english, "4.0.0_best_int/eng.traineddata.gz"), `${out}/eng.traineddata.gz`);
 mkdirSync("public/licenses", { recursive: true });
+copyFileSync("node_modules/@vitrified/typescript-opentimestamps/LICENSE", "public/licenses/typescript-opentimestamps-LGPL.txt");
 copyFileSync(join(tesseract, "LICENSE.md"), "public/licenses/tesseract-Apache-2.0.txt");
 copyFileSync(join(core, "LICENSE"), "public/licenses/tesseract-core-license.txt");
 copyFileSync(join(tesseract, "dist/worker.min.js.LICENSE.txt"), "public/licenses/ocr-worker-notices.txt");

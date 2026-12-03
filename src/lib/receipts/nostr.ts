@@ -5,10 +5,10 @@ import type { Receipt } from "./types";
 
 export const RECEIPT_KIND = 30078;
 
-type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays">;
+type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays" | "otsVerification" | "otsCheck">;
 
 function payloadOf(r: Receipt): PublicPayload {
-  const { text: _t, signedEvent: _s, relays: _r, ...rest } = r;
+  const { text: _t, signedEvent: _s, relays: _r, otsVerification: _v, otsCheck: _c, ...rest } = r;
   return rest;
 }
 
@@ -19,7 +19,7 @@ export function signAttestation(sk: Uint8Array, r: Receipt): Event {
   return finalizeEvent(
     {
       kind: RECEIPT_KIND,
-      created_at: Math.floor(r.createdAt / 1000),
+      created_at: Math.floor(Date.now() / 1000),
       tags: [
         ["d", r.id],
         ["x", r.sha256],
@@ -60,14 +60,15 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[]): Promi
       if (rumor.kind !== RECEIPT_KIND || rumor.pubkey !== pk) continue;
       const signed = JSON.parse(rumor.content) as Event;
       if (!verifyEvent(signed) || signed.pubkey !== pk) continue;
-      const payload = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
+      const { otsVerification: _v, otsCheck: _c, ...payload } = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
       // Relay locations are deliberately excluded from the encrypted payload;
       // record only the relays that actually returned this gift-wrap.
       const sources = [...(pool.seenOn.get(w.id) ?? [])].map((relay) => relay.url);
       const previous = out.get(payload.id);
+      const previousTime = previous?.signedEvent ? (JSON.parse(previous.signedEvent) as Event).created_at : -1;
+      const newest = previous && previousTime > signed.created_at ? previous : { ...payload, signedEvent: JSON.stringify(signed) };
       out.set(payload.id, {
-        ...payload,
-        signedEvent: JSON.stringify(signed),
+        ...newest,
         relays: [...new Set([...(previous?.relays ?? []), ...sources])],
       });
     } catch {

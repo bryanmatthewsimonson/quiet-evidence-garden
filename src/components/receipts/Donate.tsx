@@ -18,7 +18,7 @@ export function DonateButton({
   label?: string;
 }) {
   return (
-    <Button asChild variant="outline" size="sm" className={className}>
+    <Button asChild size="sm" className={cn("border border-seal font-semibold", className)}>
       <a href={DONATE_URL} target="_blank" rel="noopener noreferrer nofollow">
         <Coffee className="h-4 w-4" />
         {label}

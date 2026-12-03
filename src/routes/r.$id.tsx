@@ -10,6 +10,7 @@ import { download, safeName } from "@/lib/receipts/export";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
 import { CasePicker } from "@/components/receipts/CasePicker";
 import type { TranscribeProgress } from "@/lib/receipts/transcribe";
+import { timestampLabel } from "@/lib/receipts/timestamps";
 
 export const Route = createFileRoute("/r/$id")({
   head: () => ({
@@ -151,8 +152,15 @@ function Detail() {
           <div><dt className="text-muted-foreground">Fingerprint (SHA-256)</dt><dd className="hash">{r.sha256}</dd></div>
           <div>
             <dt className="text-muted-foreground">OpenTimestamps</dt>
-            <dd>{r.otsB64 ? "Submission proof saved · Bitcoin confirmation not checked" : "No submission proof saved"}</dd>
-            {r.otsB64 && <dd className="mt-1 text-xs text-muted-foreground">Download the original and timestamp proof to check at opentimestamps.org. A saved submission proof alone does not establish Bitcoin confirmation.</dd>}
+            <dd className={r.otsVerification ? "text-success" : ""}>{timestampLabel(r)}</dd>
+            {r.otsVerification && <dd className="mt-1 text-sm">Block time: {new Date(r.otsVerification.blockTime).toLocaleString()} · checked {new Date(r.otsVerification.verifiedAt).toLocaleString()}<br /><span className="hash">{r.otsVerification.blockHash}</span></dd>}
+            {r.otsCheck && <dd className="mt-1 text-xs text-muted-foreground">Last attempt: {new Date(r.otsCheck.at).toLocaleString()}</dd>}
+            <dd className="mt-2">
+              <Button size="sm" variant="secondary" disabled={v.checkingTimestamps.has(r.id)} onClick={() => v.checkTimestamps([r.id])}>
+                <RefreshCw className={`h-4 w-4 ${v.checkingTimestamps.has(r.id) ? "motion-safe:animate-spin" : ""}`} /> {v.checkingTimestamps.has(r.id) ? "Checking…" : "Check now"}
+              </Button>
+            </dd>
+            <dd className="mt-2 text-xs text-muted-foreground">Checking contacts OpenTimestamps, Blockstream and mempool.space; they see your connection, never your evidence. A confirmation proves the file existed by the block’s time, not the incident date. Verification checks the proof on this device against matching block data from two services, not a full Bitcoin node. You can also download the original and proof to recheck at opentimestamps.org.</dd>
           </div>
           <div><dt className="text-muted-foreground">Signed record</dt><dd className="hash">{signed ? signed.id : "Not yet published"}</dd></div>
           <div><dt className="text-muted-foreground">Encrypted copies</dt><dd>{r.file.servers.length} file servers · {r.relays?.length ?? 0} relays</dd></div>

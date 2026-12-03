@@ -14,6 +14,30 @@ async function receipt(id: string, bytes: Uint8Array, ots?: Uint8Array): Promise
 }
 
 describe("evidence dossier zip", () => {
+  it("includes the verified Bitcoin block and date in the manifest", async () => {
+    const bytes = new Uint8Array([1]);
+    const proof = new Uint8Array([4]);
+    const r = await receipt("verified", bytes, proof);
+    r.otsVerification = { height: 358391, blockHash: "ab".repeat(32), blockTime: 1432827678000, verifiedAt: 1700000000000, sources: ["https://blockstream.info/api", "https://mempool.space/api"], proofSha256: await sha256Hex(proof) };
+    const { zip } = await buildDossier([r], "npub1x", async () => bytes);
+    const manifest = unzipSync(zip)["manifest.json"];
+    if (!manifest) throw new Error("No manifest");
+    const m = JSON.parse(strFromU8(manifest));
+    expect(m.items[0].timestampStatus).toBe("confirmed");
+    expect(m.items[0].bitcoinVerification.height).toBe(358391);
+    expect(m.items[0].bitcoinVerification.blockTime).toBe(1432827678000);
+  });
+  it("drops a confirmation claim if its saved proof bytes changed", async () => {
+    const bytes = new Uint8Array([1]);
+    const r = await receipt("changed-proof", bytes, new Uint8Array([4]));
+    r.otsVerification = { height: 358391, blockHash: "ab".repeat(32), blockTime: 1432827678000, verifiedAt: 1, sources: [], proofSha256: await sha256Hex(new Uint8Array([5])) };
+    const { zip } = await buildDossier([r], "npub1x", async () => bytes);
+    const manifest = unzipSync(zip)["manifest.json"];
+    if (!manifest) throw new Error("No manifest");
+    const m = JSON.parse(strFromU8(manifest));
+    expect(m.items[0].timestampStatus).toBe("waiting");
+    expect(m.items[0].bitcoinVerification).toBeNull();
+  });
   it("packs originals byte-for-byte with manifest, checksums and proofs in one archive", async () => {
     const a = new Uint8Array([1, 2, 3, 4]);
     const r = await receipt("aaaaaaaa1", a, new Uint8Array([9, 9]));

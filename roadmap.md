@@ -10,6 +10,9 @@
 - [x] On-device transcription of audio/video with timestamped transcripts, search snippets and dossier export.
 
 # Safety and cases
+- [x] Automatic OpenTimestamps upgrades, on-device Bitcoin verification, manual checks and privacy switch (two agreeing public block services; not full-node validation).
+- [x] Timestamp markers/filter and pre-export checking with verified proof details in dossiers.
+- [x] Stronger gold donation accents; public historical proof verified against live Bitcoin services, pending/automatic/offline checks, lock/unlock, library/case ZIP exports and mobile layouts.
 - [x] Correct restored Nostr backup status and refresh relay confirmations for previously restored receipts.
 - [x] Remove disguise/camouflage; restore standard passcode locking for all devices while preserving quick hide and Cases.
 - [x] Case builder: add receipts to named cases, oldest-first timeline with gaps, people and trend, one-file case dossier export.

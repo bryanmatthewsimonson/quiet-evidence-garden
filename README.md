@@ -16,6 +16,29 @@ Use a personal device. This cannot defeat employer device monitoring or malware.
 Recording laws vary. A duress passcode is not protection against forensic access.
 Timestamps and fingerprints support verification, not a guarantee of admissibility.
 
+### Bitcoin timestamp verification
+
+While unlocked and online, automatic timestamp checks retry unconfirmed items
+about every 30 minutes and when connectivity returns. Disable them in Settings
+on a watched network; manual **Check now** remains available. Calendars see proof
+commitments, and Blockstream/mempool.space see block numbers; all see your network
+connection, never evidence. No proxy or central evidence service is involved.
+
+Proof paths are evaluated locally using `@vitrified/typescript-opentimestamps`.
+The app checks the Bitcoin block header hash and Merkle root, and requires the
+two public explorers to agree on the active-chain block. This relies on explorer
+data and is **not** full-node chain verification. A confirmed block time proves
+existence by that time, not the incident date. Pending proofs have no guaranteed
+confirmation time. Restored proofs are reverified on the receiving device.
+
+The library is LGPL-3.0-or-later, with its license in `public/licenses/` and source
+at https://github.com/vitrified-glass/typescript-opentimestamps (version 0.2.2).
+It is unmodified; self-hosters can replace/rebuild it from that source. Receipts'
+own source remains MIT licensed; preserve dependency notices when redistributing.
+Export review shows unconfirmed counts and lets you check before downloading;
+the dossier includes completed proofs, block hashes/times and verification dates
+for independent rechecking with OpenTimestamps tools.
+
 ## Install and use offline
 
 Open the **published or self-hosted HTTPS app** online once and allow its offline

@@ -1,12 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { ArrowLeft, Download } from "lucide-react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
+import { ArrowLeft } from "lucide-react";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
 import { buildTimeline } from "@/lib/receipts/cases";
-import { exportPacket } from "@/lib/receipts/export";
+import { DossierExport } from "@/components/receipts/DossierExport";
+import { TimestampBadge } from "@/components/receipts/TimestampBadge";
 import { KIND_ICON } from "@/components/receipts/kind-icons";
 
 export const Route = createFileRoute("/cases/$name")({
@@ -27,21 +25,6 @@ function CasePage() {
   const { name } = Route.useParams();
   const v = useVault();
   const t = buildTimeline(v.receipts, name);
-  const [exporting, setExporting] = useState(false);
-
-  async function doExport() {
-    setExporting(true);
-    try {
-      const { missing } = await exportPacket(t.entries.map((e) => e.receipt), v.npub, v.getFile, name);
-      if (missing) toast.warning(`Case dossier downloaded, but ${missing} original file(s) couldn't be loaded`);
-      else toast.success("Case dossier (.zip) downloaded");
-    } catch (e) {
-      toast.error((e as Error).message || "Export failed");
-    } finally {
-      setExporting(false);
-    }
-  }
-
   const trend =
     t.entries.length < 3 ? null : t.recent30 > t.prior30 ? "More incidents in the latest 30 days than the 30 before" : t.recent30 < t.prior30 ? "Fewer incidents in the latest 30 days than the 30 before" : "About as many incidents in the latest 30 days as the 30 before";
 
@@ -66,9 +49,7 @@ function CasePage() {
               Most named: {t.people.slice(0, 5).map((p) => `${p.name} (${p.count})`).join(", ")}
             </p>
           )}
-          <Button className="mt-4" onClick={doExport} disabled={exporting}>
-            <Download className="h-4 w-4" /> {exporting ? "Preparing…" : "Export case dossier (.zip)"}
-          </Button>
+          <DossierExport className="mt-4" items={t.entries.map((e) => e.receipt)} caseName={name} label="Export case dossier (.zip)" />
 
           <h2 className="mt-8 text-lg">Timeline</h2>
           <ol className="mt-3 border-l pl-4">
@@ -92,6 +73,7 @@ function CasePage() {
                       {CATEGORIES.find((c) => c.value === r.category)?.label}
                       {r.people.length > 0 && ` · ${r.people.join(", ")}`}
                     </p>
+                    <TimestampBadge r={r} />
                     {r.notes && <p className="mt-2 line-clamp-2 text-sm">{r.notes}</p>}
                   </Link>
                 </li>

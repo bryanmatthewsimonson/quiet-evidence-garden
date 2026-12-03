@@ -15,6 +15,7 @@ import {
   toB64,
 } from "./crypto";
 import { stampDigest } from "./ots";
+import { automaticChecksAllowed, checkTimestamp, shouldAutoCheck, timestampStatus } from "./timestamps";
 import { normalizeCase } from "./cases";
 import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
@@ -92,6 +93,8 @@ interface VaultCtx {
   readText: (id: string) => Promise<void>;
   /** Live progress of on-device transcription, by receipt id */
   transcribing: Map<string, TranscribeProgress>;
+  checkingTimestamps: Set<string>;
+  checkTimestamps: (ids: string[]) => Promise<Receipt[]>;
   hasDuress: boolean;
   setDuress: (passcode: string | null) => Promise<void>;
 }
@@ -115,6 +118,15 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [transcribing, setTranscribing] = useState<Map<string, TranscribeProgress>>(new Map());
   const asrUsed = useRef(false);
   const [duressSet, setDuressSet] = useState(false);
+  const [checkingTimestamps, setCheckingTimestamps] = useState<Set<string>>(new Set());
+  const timestampJobs = useRef(new Map<string, AbortController>());
+  const timestampGeneration = useRef(0);
+  const receiptsRef = useRef(receipts);
+  receiptsRef.current = receipts;
+  const syncingRef = useRef(syncing);
+  syncingRef.current = syncing;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const space = useRef(MAIN);
   const mkRef = useRef<CryptoKey | null>(null);
   const store = () => db(space.current);
@@ -124,7 +136,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const d = await db();
       const meta = await d.get("meta", "vault");
       const s = await d.get("meta", "settings");
-      if (s) setSettings(s as Settings);
+      if (s) setSettings({ ...DEFAULT_SETTINGS, ...s as Settings });
       setDuressSet(!!(await d.get("meta", "duress")));
       setStatus(meta ? "locked" : "new");
     })();
@@ -135,6 +147,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const blobs = (await d.getAll("records")) as Uint8Array[];
     const list = await Promise.all(blobs.map((b) => decryptJson<Receipt>(key, b)));
     list.sort((a, b) => b.incidentAt - a.incidentAt);
+    receiptsRef.current = list;
     setReceipts(list);
   }, []);
 
@@ -144,7 +157,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       // Work finishing after lock (or in the other vault) must not leak back in.
       if (key !== mkRef.current) return;
       const d = await store();
-      await d.put("records", await encryptJson(key, r), r.id);
+      const encrypted = await encryptJson(key, r);
+      if (key !== mkRef.current) return;
+      await d.put("records", encrypted, r.id);
+      if (key !== mkRef.current) return;
+      receiptsRef.current = [r, ...receiptsRef.current.filter((p) => p.id !== r.id)];
       setReceipts((prev) => {
         const next = [r, ...prev.filter((p) => p.id !== r.id)];
         next.sort((a, b) => b.incidentAt - a.incidentAt);
@@ -196,6 +213,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const lock = useCallback(() => {
     mkRef.current = null;
+    timestampGeneration.current++;
+    for (const job of timestampJobs.current.values()) job.abort();
+    timestampJobs.current.clear();
+    setCheckingTimestamps(new Set());
+    receiptsRef.current = [];
     space.current = MAIN;
     void stopOcr();
     stopTranscriber();
@@ -223,13 +245,23 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           const servers = await uploadBlob(secret, s.blossom, blob, r.file.encSha256);
           next.file = { ...next.file, servers: [...new Set([...r.file.servers, ...servers])] };
         }
-        if (!next.otsB64) {
-          const ots = await stampDigest(r.sha256);
+        if (key !== mkRef.current) return next;
+        if (!next.otsB64 && settingsRef.current.automaticTimestamps !== false && !timestampJobs.current.has(r.id)) {
+          const controller = new AbortController();
+          timestampJobs.current.set(r.id, controller);
+          const ots = await stampDigest(r.sha256, controller.signal).catch(() => null);
+          if (timestampJobs.current.get(r.id) === controller) timestampJobs.current.delete(r.id);
           if (ots) next.otsB64 = toB64(ots);
         }
+        if (key !== mkRef.current) return next;
+        const current = receiptsRef.current.find((x) => x.id === r.id);
+        if (!current) return next;
+        next = { ...current, file: next.file, ...(current.otsB64 ? { otsB64: current.otsB64 } : next.otsB64 ? { otsB64: next.otsB64 } : {}) };
         const signed = signAttestation(secret, next);
         const relays = await publishAttestation(secret, signed, s.relays);
-        next = { ...next, signedEvent: JSON.stringify(signed), relays };
+        const latest = receiptsRef.current.find((x) => x.id === r.id);
+        if (!latest || key !== mkRef.current) return next;
+        next = { ...latest, file: next.file, ...(latest.otsB64 ? {} : next.otsB64 ? { otsB64: next.otsB64 } : {}), signedEvent: JSON.stringify(signed), relays: [...new Set([...(latest.relays ?? []), ...relays])] };
         await putRecord(next, key);
         return next;
       } finally {
@@ -242,6 +274,91 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [putRecord],
   );
+
+  const checkTimestamps = useCallback(async (ids: string[]) => {
+    const key = mkRef.current;
+    const generation = timestampGeneration.current;
+    if (!key || !sk) return [];
+    const results: Receipt[] = [];
+    for (const id of [...new Set(ids)]) {
+      if (key !== mkRef.current || generation !== timestampGeneration.current) break;
+      const r = receiptsRef.current.find((x) => x.id === id);
+      if (!r || timestampJobs.current.has(id)) continue;
+      const controller = new AbortController();
+      timestampJobs.current.set(id, controller);
+      setCheckingTimestamps((p) => new Set(p).add(id));
+      try {
+        let input = r;
+        if (!navigator.onLine) throw new Error("offline");
+        if (!input.otsB64) {
+          const proof = await stampDigest(input.sha256, controller.signal);
+          if (!proof) throw new Error("No calendar reached");
+          const otsB64 = toB64(proof);
+          const latest = receiptsRef.current.find((x) => x.id === id);
+          if (!latest || key !== mkRef.current || controller.signal.aborted) continue;
+          input = { ...latest, otsB64 };
+          await putRecord(input, key);
+        }
+        const result = await checkTimestamp(input, controller.signal);
+        const latest = receiptsRef.current.find((x) => x.id === id);
+        if (!latest || key !== mkRef.current || controller.signal.aborted) continue;
+        const { otsVerification: _old, ...rest } = latest;
+        const next: Receipt = { ...rest, ...result };
+        await putRecord(next, key);
+        results.push(next);
+        if (next.otsB64 !== r.otsB64) {
+          // Back up the upgraded proof without uploading the unchanged file again.
+          const signed = signAttestation(sk, next);
+          void publishAttestation(sk, signed, settingsRef.current.relays).then(async (relays) => {
+            const current = receiptsRef.current.find((x) => x.id === id);
+            if (!current || key !== mkRef.current) return;
+            await putRecord({ ...current, signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
+          }).catch(() => undefined);
+        }
+      } catch {
+        const latest = receiptsRef.current.find((x) => x.id === id);
+        if (latest && key === mkRef.current && !controller.signal.aborted) {
+          const next: Receipt = { ...latest, otsCheck: { at: Date.now(), status: navigator.onLine ? "error" : "offline" } };
+          await putRecord(next, key);
+          results.push(next);
+        }
+      } finally {
+        if (timestampJobs.current.get(id) === controller) {
+          timestampJobs.current.delete(id);
+          setCheckingTimestamps((p) => { const next = new Set(p); next.delete(id); return next; });
+        }
+      }
+    }
+    return results;
+  }, [sk, putRecord]);
+
+  useEffect(() => () => {
+    timestampGeneration.current++;
+    for (const job of timestampJobs.current.values()) job.abort();
+    timestampJobs.current.clear();
+  }, []);
+
+  useEffect(() => {
+    if (status !== "unlocked" || settings.automaticTimestamps === false) return;
+    const run = (force = false) => {
+      if (!automaticChecksAllowed(settingsRef.current, !!mkRef.current, navigator.onLine)) return;
+      const ids = receiptsRef.current.filter((r) => !syncingRef.current.has(r.id) && (force ? timestampStatus(r) !== "confirmed" : shouldAutoCheck(r, Date.now()))).map((r) => r.id);
+      void checkTimestamps(ids);
+    };
+    const onOnline = () => run(true);
+    const timer = setTimeout(() => run(), 2000);
+    const interval = setInterval(() => run(), 60000);
+    window.addEventListener("online", onOnline);
+    return () => {
+      clearTimeout(timer);
+      clearInterval(interval);
+      window.removeEventListener("online", onOnline);
+      timestampGeneration.current++;
+      for (const job of timestampJobs.current.values()) job.abort();
+      timestampJobs.current.clear();
+      setCheckingTimestamps(new Set());
+    };
+  }, [status, settings.automaticTimestamps, checkTimestamps]);
 
   const addReceipt = useCallback(
     async (input: NewReceiptInput) => {
@@ -317,6 +434,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const r = receipts.find((x) => x.id === id);
     await d.delete("records", id);
     if (r) await d.delete("files", r.file.encSha256);
+    receiptsRef.current = receiptsRef.current.filter((x) => x.id !== id);
     setReceipts((p) => p.filter((x) => x.id !== id));
   }, [receipts]);
 
@@ -354,10 +472,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           const transcript = await transcribe(bytes, (p) => {
             if (key === mkRef.current) setTranscribing((m) => new Map(m).set(r.id, p));
           });
-          if (key === mkRef.current) await putRecord({ ...r, transcript }, key);
+          const latest = receiptsRef.current.find((x) => x.id === r.id);
+          if (latest && key === mkRef.current) await putRecord({ ...latest, transcript }, key);
         } else {
           const ocrText = await ocrImage(bytes, r.file.type);
-          await putRecord({ ...r, ocrText }, key);
+          const latest = receiptsRef.current.find((x) => x.id === r.id);
+          if (latest) await putRecord({ ...latest, ocrText }, key);
         }
       } catch (e) {
         // Best-effort; the evidence itself is already saved. Report it only when asked for directly.
@@ -422,7 +542,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       if (existing) {
         // Repair older restored receipts without replacing local notes/text/cases.
         const relays = [...new Set([...(existing.relays ?? []), ...(r.relays ?? [])])];
-        if (relays.length > (existing.relays?.length ?? 0)) {
+        const remoteTime = r.signedEvent ? (JSON.parse(r.signedEvent) as { created_at: number }).created_at : 0;
+        const localTime = existing.signedEvent ? (JSON.parse(existing.signedEvent) as { created_at: number }).created_at : 0;
+        const newProof = r.otsB64 && r.otsB64 !== existing.otsB64 && remoteTime >= localTime;
+        if (newProof && r.otsB64) {
+          const { otsVerification: _v, otsCheck: _c, ...rest } = existing;
+          await putRecord({ ...rest, otsB64: r.otsB64, signedEvent: r.signedEvent ?? existing.signedEvent ?? "", relays }, mk);
+        } else if (relays.length > (existing.relays?.length ?? 0)) {
           await putRecord({ ...existing, relays }, mk);
         }
         continue;
@@ -454,6 +580,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const decoy = await db(DECOY);
     await Promise.all([d.clear("records"), d.clear("files"), d.clear("meta"), decoy.clear("records"), decoy.clear("files")]);
     mkRef.current = null;
+    for (const job of timestampJobs.current.values()) job.abort();
+    timestampJobs.current.clear();
+    setCheckingTimestamps(new Set());
+    receiptsRef.current = [];
     space.current = MAIN;
     setDuressSet(false);
     setSk(null);
@@ -485,6 +615,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     reading,
     readText,
     transcribing,
+    checkingTimestamps,
+    checkTimestamps,
     hasDuress: duressSet && space.current === MAIN,
     setDuress,
   };

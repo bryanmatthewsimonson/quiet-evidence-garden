@@ -28,11 +28,14 @@ export function buildOtsFile(sha256Hex: string, calendarResponse: Uint8Array): U
 }
 
 /** Submit the digest to a public calendar. Returns the .ots file bytes or null. */
-export async function stampDigest(sha256Hex: string): Promise<Uint8Array | null> {
+export async function stampDigest(sha256Hex: string, signal?: AbortSignal): Promise<Uint8Array | null> {
   for (const cal of OTS_CALENDARS) {
+    signal?.throwIfAborted();
     try {
       const res = await fetch(`${cal}/digest`, {
         method: "POST",
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+        credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
         headers: { Accept: "application/vnd.opentimestamps.v1" },
         body: fromHex(sha256Hex) as BufferSource,
       });

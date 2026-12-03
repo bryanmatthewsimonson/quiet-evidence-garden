@@ -1,17 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Download, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { KIND_ICON } from "@/components/receipts/kind-icons";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
-import { exportPacket } from "@/lib/receipts/export";
+import { DossierExport } from "@/components/receipts/DossierExport";
+import { TimestampBadge } from "@/components/receipts/TimestampBadge";
+import { timestampStatus } from "@/lib/receipts/timestamps";
 import { snippet } from "@/lib/receipts/ocr";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
 import { DonateFooter } from "@/components/receipts/Donate";
-import { toast } from "sonner";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -34,7 +35,7 @@ function Library() {
   const [cat, setCat] = useState<string>("all");
   const [person, setPerson] = useState<string>("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [exporting, setExporting] = useState(false);
+  const [timestampFilter, setTimestampFilter] = useState("all");
 
   const people = useMemo(
     () => [...new Set(v.receipts.flatMap((r) => r.people))].sort(),
@@ -47,8 +48,9 @@ function Library() {
     return v.receipts
       .filter((r) => (order ? order.has(r.id) : true))
       .filter((r) => cat === "all" || r.category === cat)
-      .filter((r) => person === "all" || r.people.includes(person));
-  }, [v, q, cat, person]);
+      .filter((r) => person === "all" || r.people.includes(person))
+      .filter((r) => timestampFilter === "all" || (timestampFilter === "confirmed" ? timestampStatus(r) === "confirmed" : timestampStatus(r) !== "confirmed"));
+  }, [v, q, cat, person, timestampFilter]);
 
   const byMonth = useMemo(() => {
     const m = new Map<string, typeof list>();
@@ -68,19 +70,6 @@ function Library() {
     });
   }
 
-  async function doExport() {
-    setExporting(true);
-    try {
-      const { missing } = await exportPacket(v.receipts.filter((r) => selected.has(r.id)), v.npub, v.getFile);
-      if (missing) toast.warning(`Dossier downloaded, but ${missing} original file(s) couldn't be loaded`);
-      else toast.success("Evidence dossier (.zip) downloaded");
-    } catch (e) {
-      toast.error((e as Error).message || "Export failed");
-    } finally {
-      setExporting(false);
-    }
-  }
-
   if (v.receipts.length === 0)
     return (
       <main className="mx-auto max-w-xl px-5 py-20 text-center">
@@ -97,8 +86,8 @@ function Library() {
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="relative min-w-0 basis-full">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input className="pl-9" placeholder="Search everything — words, names, notes, text in screenshots, words said in recordings…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
@@ -116,12 +105,17 @@ function Library() {
         </select>
       </div>
 
-      <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
+      <div className="mt-3">
+        <select aria-label="Timestamp status" className="h-9 rounded-md border bg-card px-3 text-sm" value={timestampFilter} onChange={(e) => setTimestampFilter(e.target.value)}>
+          <option value="all">All timestamp statuses</option>
+          <option value="confirmed">Confirmed in Bitcoin</option>
+          <option value="unconfirmed">Not confirmed yet</option>
+        </select>
+      </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
         <span>{list.length} of {v.receipts.length} receipts</span>
         {selected.size > 0 && (
-          <Button size="sm" variant="secondary" onClick={doExport} disabled={exporting}>
-            <Download className="h-4 w-4" /> {exporting ? "Preparing…" : `Export ${selected.size} as evidence dossier (.zip)`}
-          </Button>
+          <DossierExport items={v.receipts.filter((r) => selected.has(r.id))} label={`Export ${selected.size} as evidence dossier (.zip)`} />
         )}
       </div>
 
@@ -145,6 +139,7 @@ function Library() {
                           {new Date(r.incidentAt).toLocaleString()} · {CATEGORIES.find((c) => c.value === r.category)?.label}
                           {r.people.length > 0 && ` · ${r.people.join(", ")}`}
                         </p>
+                        <TimestampBadge r={r} />
                         {found && <p className="mt-1 line-clamp-2 text-xs"><span className="text-seal">Text in image:</span> {found}</p>}
                         {said && <p className="mt-1 line-clamp-2 text-xs"><span className="text-seal">Said in recording:</span> {said}</p>}
                       </div>

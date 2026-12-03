@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useVault } from "@/lib/receipts/vault";
 import { SupportSection } from "@/components/receipts/Donate";
+import { Switch } from "@/components/ui/switch";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -51,7 +52,7 @@ function SettingsPage() {
           <Label htmlFor="blossom">File servers (one per line)</Label>
           <Textarea id="blossom" rows={4} className="font-mono text-xs" value={blossom} onChange={(e) => setBlossom(e.target.value)} />
         </div>
-        <Button onClick={() => v.saveSettings({ relays: lines(relays), blossom: lines(blossom) }).then(() => toast.success("Saved"))}>
+        <Button onClick={() => v.saveSettings({ ...v.settings, relays: lines(relays), blossom: lines(blossom) }).then(() => toast.success("Saved"))}>
           Save locations
         </Button>
       </section>
@@ -76,6 +77,18 @@ function SettingsPage() {
         >
           {restoring ? "Restoring…" : "Restore receipts"}
         </Button>
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <Label htmlFor="automatic-timestamps" className="text-lg font-serif">Automatic timestamp checks</Label>
+          <Switch id="automatic-timestamps" checked={v.settings.automaticTimestamps !== false} onCheckedChange={(checked) => {
+            void v.saveSettings({ ...v.settings, automaticTimestamps: checked }).catch(() => toast.error("Couldn't save this preference"));
+          }} />
+        </div>
+        <p className="text-sm text-muted-foreground">When unlocked and online, Receipts submits missing proofs and checks unconfirmed timestamps about every 30 minutes, and when your connection returns. Bitcoin confirmation often takes hours, but isn't guaranteed.</p>
+        <p className="text-sm text-muted-foreground">OpenTimestamps calendars see proof commitments; Blockstream and mempool.space see block numbers. All see your connection, never your evidence. Turn this off on a watched network to stop automatic timestamp requests; you can still choose Check now. Backup requests use your backup locations separately.</p>
+        <p className="text-xs text-muted-foreground">Proof operations and block headers are checked on your device. The two Bitcoin services must agree about the block; this is not full-node Bitcoin verification.</p>
       </section>
 
       <section className="space-y-3">
