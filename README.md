@@ -110,11 +110,14 @@ vault data, secret recovery keys, `.env` files or browser profiles in source.
 
 ## Brand assets
 
-The logo lives in `public/brand/` (transparent PNG). Derived icons are
-`public/favicon.png` (browser tab), `public/icons/receipts-180.png`
-(home screen), `public/icons/receipts-192.png`, `public/icons/receipts-512.png`
+The mark is a plain shield with a checkmark, drawn in the app's palette:
+`public/brand/receipts-shield.svg` (transparent) and
+`public/brand/receipts-shield-maskable.svg` (solid ink background for installed
+apps). Derived icons are `public/favicon.svg` plus `public/favicon.png` (browser
+tab), `public/icons/receipts-180.png` (home screen),
+`public/icons/receipts-192.png`, `public/icons/receipts-512.png`
 and `public/icons/receipts-maskable-512.png` (installed app). Regenerate them
-from the logo after changing it, padding rather than stretching so the mark
+from the mark after changing it, padding rather than stretching so the mark
 keeps its proportions. Third-party font and engine licenses are in
 `public/licenses/`.
 

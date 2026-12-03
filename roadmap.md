@@ -9,8 +9,7 @@
 - [x] Duress passcode opening a separate decoy vault.
 
 # Brand and icons
-- [x] Draw a brand mark (wax seal with a torn-edge receipt) and derive the browser tab icon, home-screen icon and install icons from it.
-- [ ] Replace the header's generic shield glyph with the brand mark; needs the owner's call on the header layout.
+- [x] Use the plain shield-with-checkmark as the brand mark everywhere: header, browser tab icon, home-screen icon and install icons.
 
 # Offline and open source
 - [x] Configure guarded offline installation with bundled fonts and OCR resources.
