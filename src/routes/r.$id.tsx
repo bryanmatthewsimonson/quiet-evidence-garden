@@ -12,6 +12,7 @@ import { CasePicker } from "@/components/receipts/CasePicker";
 import type { TranscribeProgress } from "@/lib/receipts/transcribe";
 import { timestampLabel } from "@/lib/receipts/timestamps";
 import { MAX_IN_MEMORY_READ_BYTES } from "@/lib/receipts/read-limit";
+import { parseTranscript } from "@/lib/receipts/transcript-import";
 
 export const Route = createFileRoute("/r/$id")({
   head: () => ({
@@ -29,6 +30,7 @@ export const Route = createFileRoute("/r/$id")({
 
 function transcribeLabel(p: TranscribeProgress | undefined) {
   if (p?.stage === "loading") return `Getting speech model… ${p.pct}%`;
+  if (p?.stage === "transcribing" && p.parts && p.parts > 1) return `Transcribing part ${p.part} of ${p.parts}…`;
   return "Transcribing…";
 }
 
@@ -110,19 +112,37 @@ function Detail() {
 
       {(r.kind === "audio" || r.kind === "video") && (
         <section className="mt-6">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg">What was said</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="mr-auto text-lg">What was said</h2>
             <Button
               size="sm"
               variant="secondary"
               disabled={v.reading.has(r.id) || r.file.size > MAX_IN_MEMORY_READ_BYTES}
-              onClick={() => v.readText(r.id).catch(() => toast.error("Couldn't transcribe this recording. Check your connection the first time, then try again."))}
+              onClick={() => v.readText(r.id).catch((e) => toast.error(`Couldn't transcribe this recording: ${e instanceof Error ? e.message : String(e)}. You can import a transcript instead.`))}
             >
               {v.reading.has(r.id) ? transcribeLabel(v.transcribing.get(r.id)) : r.transcript !== undefined ? "Transcribe again" : "Transcribe"}
             </Button>
+            <label className="inline-flex h-8 cursor-pointer items-center rounded-md border px-3 text-xs font-medium hover:bg-accent">
+              Import transcript
+              <input
+                type="file"
+                accept=".vtt,.srt,.txt,text/vtt,text/plain"
+                className="sr-only"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  const t = parseTranscript(await f.text());
+                  if (!t) return void toast.error("No transcript lines were found in that file.");
+                  if (r.transcript && !confirm("Replace the current transcript with the imported one?")) return;
+                  await v.setTranscript(r.id, t);
+                  toast.success("Transcript saved, encrypted and backed up.");
+                }}
+              />
+            </label>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Transcribed on this device only, so you can search for what was said. The recording is never sent anywhere to do this.
+            Import a transcript (.vtt, .srt or timestamped .txt, with speaker names) from Teams, Zoom or another tool. Or transcribe on this device only, so you can search for what was said. The recording is never sent anywhere to do this.
             {r.transcript === undefined && " The first time, your browser downloads a speech model (about 40 MB) and keeps it for offline use."}
             {r.file.size > MAX_IN_MEMORY_READ_BYTES && " Transcription supports files up to 256 MB; your original remains available to download or export."}
           </p>

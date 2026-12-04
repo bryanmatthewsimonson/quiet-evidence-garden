@@ -8,7 +8,11 @@ export interface Segment {
   text: string;
 }
 
-export type TranscribeProgress = { stage: "loading"; pct: number } | { stage: "transcribing" };
+export type TranscribeProgress = { stage: "loading"; pct: number } | { stage: "transcribing"; part?: number; parts?: number };
+
+/** Long recordings are sent to the model in 10-minute windows so memory stays bounded. */
+export const WINDOW_SECONDS = 600;
+const RATE = 16000;
 
 export function clock(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -71,12 +75,24 @@ function getWorker(): Worker {
 export async function transcribe(bytes: Uint8Array, onProgress?: (p: TranscribeProgress) => void): Promise<string> {
   const audio = await decode16k(bytes);
   if (!audio.length) return "";
-  const id = ++seq;
-  const segments = await new Promise<Segment[]>((resolve, reject) => {
-    jobs.set(id, { resolve, reject, ...(onProgress ? { onProgress } : {}) });
-    getWorker().postMessage({ id, audio }, [audio.buffer]);
-  });
-  return formatTranscript(segments);
+  const win = WINDOW_SECONDS * RATE;
+  const parts = Math.ceil(audio.length / win);
+  const all: Segment[] = [];
+  for (let i = 0; i < parts; i++) {
+    const slice = audio.slice(i * win, Math.min(audio.length, (i + 1) * win));
+    const id = ++seq;
+    const segs = await new Promise<Segment[]>((resolve, reject) => {
+      jobs.set(id, {
+        resolve,
+        reject,
+        onProgress: (p) => onProgress?.(p.stage === "transcribing" ? { stage: "transcribing", part: i + 1, parts } : p),
+      });
+      getWorker().postMessage({ id, audio: slice }, [slice.buffer]);
+    });
+    const offset = i * WINDOW_SECONDS;
+    for (const s of segs) all.push({ start: s.start + offset, end: s.end === null ? null : s.end + offset, text: s.text });
+  }
+  return formatTranscript(all);
 }
 
 /** End the worker and drop any audio in it when the vault locks. */

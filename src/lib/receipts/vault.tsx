@@ -133,6 +133,8 @@ interface VaultCtx {
   wipe: () => Promise<void>;
   reading: Set<string>;
   readText: (id: string) => Promise<void>;
+  /** Replace a recording's transcript with one the user provides, then back up the record. */
+  setTranscript: (id: string, transcript: string) => Promise<void>;
   /** Live progress of on-device transcription, by receipt id */
   transcribing: Map<string, TranscribeProgress>;
   checkingTimestamps: Set<string>;
@@ -157,6 +159,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [syncing, setSyncing] = useState<Set<string>>(new Set());
   const [reading, setReading] = useState<Set<string>>(new Set());
+  const backupRecordRef = useRef<((id: string) => void) | null>(null);
   const [transcribing, setTranscribing] = useState<Map<string, TranscribeProgress>>(new Map());
   const asrUsed = useRef(false);
   const [duressSet, setDuressSet] = useState(false);
@@ -523,7 +526,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
             if (key === mkRef.current) setTranscribing((m) => new Map(m).set(r.id, p));
           });
           const latest = receiptsRef.current.find((x) => x.id === r.id);
-          if (latest && key === mkRef.current) await putRecord({ ...latest, transcript }, key);
+          if (latest && key === mkRef.current) {
+            await putRecord({ ...latest, transcript }, key);
+            backupRecordRef.current?.(r.id);
+          }
         } else {
           const ocrText = await ocrImage(bytes, r.file.type);
           const latest = receiptsRef.current.find((x) => x.id === r.id);
@@ -547,6 +553,28 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     },
     [getFile, putRecord],
   );
+
+  /** Re-publish only the encrypted record (e.g. a new transcript) without re-uploading the file. */
+  const backupRecord = useCallback((id: string) => {
+    const key = mkRef.current;
+    const r = receiptsRef.current.find((x) => x.id === id);
+    if (!key || !sk || !r || !navigator.onLine) return;
+    const signed = signAttestation(sk, r);
+    void publishAttestation(sk, signed, settingsRef.current.relays).then(async (relays) => {
+      const current = receiptsRef.current.find((x) => x.id === id);
+      if (!current || key !== mkRef.current) return;
+      await putRecord({ ...current, signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
+    }).catch(() => undefined);
+  }, [sk, putRecord]);
+  backupRecordRef.current = backupRecord;
+
+  const setTranscript = useCallback(async (id: string, transcript: string) => {
+    const key = mkRef.current;
+    const r = receiptsRef.current.find((x) => x.id === id);
+    if (!key || !r) return;
+    await putRecord({ ...r, transcript }, key);
+    backupRecord(id);
+  }, [putRecord, backupRecord]);
 
   const readText = useCallback(
     async (id: string) => {
@@ -665,6 +693,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     wipe,
     reading,
     readText,
+    setTranscript,
     transcribing,
     checkingTimestamps,
     checkTimestamps,

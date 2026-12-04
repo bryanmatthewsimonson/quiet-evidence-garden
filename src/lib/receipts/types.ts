@@ -55,7 +55,7 @@ export interface Receipt {
   text?: string;
   /** Text read from an image by on-device OCR (local search only) */
   ocrText?: string;
-  /** Speech transcribed on this device from audio/video, "[mm:ss] words" lines (local search only) */
+  /** "[mm:ss] words" lines, transcribed on device or imported; included in the encrypted Nostr record */
   transcript?: string;
   /** base64 .ots proof */
   otsB64?: string;
