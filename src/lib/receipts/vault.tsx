@@ -24,6 +24,7 @@ import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
 import { downloadBlob, fetchAttestations, publishAttestation, requestRelayDeletion, signAttestation, uploadBlob, type RelayDeletionResult } from "./nostr";
 import { editIncidentDate } from "./dates";
+import { acknowledgeTranscript, mergeTranscript, transcriptNeedsBackup, withTranscript } from "./transcript-sync";
 import { DEFAULT_SETTINGS, kindFromMime, type Category, type Receipt, type Settings } from "./types";
 
 type Status = "loading" | "new" | "locked" | "unlocked";
@@ -137,7 +138,8 @@ interface VaultCtx {
   reading: Set<string>;
   readText: (id: string) => Promise<void>;
   /** Replace a recording's transcript with one the user provides, then back up the record. */
-  setTranscript: (id: string, transcript: string) => Promise<void>;
+  setTranscript: (id: string, transcript: string) => Promise<boolean>;
+  backupTranscript: (id: string) => Promise<boolean>;
   /** Live progress of on-device transcription, by receipt id */
   transcribing: Map<string, TranscribeProgress>;
   checkingTimestamps: Set<string>;
@@ -162,7 +164,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [syncing, setSyncing] = useState<Set<string>>(new Set());
   const [reading, setReading] = useState<Set<string>>(new Set());
-  const backupRecordRef = useRef<((id: string) => void) | null>(null);
+  const backupRecordRef = useRef<((id: string) => Promise<boolean>) | null>(null);
+  const recordJobs = useRef(new Map<string, CryptoKey>());
   const [transcribing, setTranscribing] = useState<Map<string, TranscribeProgress>>(new Map());
   const asrUsed = useRef(false);
   const [duressSet, setDuressSet] = useState(false);
@@ -309,7 +312,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const relays = await publishAttestation(secret, signed, s.relays);
         const latest = receiptsRef.current.find((x) => x.id === r.id);
         if (!latest || key !== mkRef.current) return next;
-        next = { ...latest, file: next.file, ...(latest.otsB64 ? {} : next.otsB64 ? { otsB64: next.otsB64 } : {}), signedEvent: JSON.stringify(signed), relays: [...new Set([...(latest.relays ?? []), ...relays])] };
+        next = { ...acknowledgeTranscript(latest, next, relays), file: next.file, ...(latest.otsB64 ? {} : next.otsB64 ? { otsB64: next.otsB64 } : {}), ...(relays.length ? { signedEvent: JSON.stringify(signed) } : {}), relays: [...new Set([...(latest.relays ?? []), ...relays])] };
         await putRecord(next, key);
         return next;
       } finally {
@@ -360,7 +363,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           void publishAttestation(sk, signed, settingsRef.current.relays).then(async (relays) => {
             const current = receiptsRef.current.find((x) => x.id === id);
             if (!current || key !== mkRef.current) return;
-            await putRecord({ ...current, signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
+            if (!relays.length) return;
+            await putRecord({ ...acknowledgeTranscript(current, next, relays), signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
           }).catch(() => undefined);
         }
       } catch {
@@ -548,8 +552,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           });
           const latest = receiptsRef.current.find((x) => x.id === r.id);
           if (latest && key === mkRef.current) {
-            await putRecord({ ...latest, transcript }, key);
-            backupRecordRef.current?.(r.id);
+            await putRecord(withTranscript(latest, transcript), key);
+            void backupRecordRef.current?.(r.id);
           }
         } else {
           const ocrText = await ocrImage(bytes, r.file.type);
@@ -576,33 +580,61 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   );
 
   /** Re-publish only the encrypted record (e.g. a new transcript) without re-uploading the file. */
-  const backupRecord = useCallback((id: string) => {
+  const backupRecord = useCallback(async (id: string): Promise<boolean> => {
     const key = mkRef.current;
     const r = receiptsRef.current.find((x) => x.id === id);
-    if (!key || !sk || !r || !navigator.onLine) return;
-    const signed = signAttestation(sk, r);
-    void publishAttestation(sk, signed, settingsRef.current.relays).then(async (relays) => {
+    if (!key || !sk || !r || !navigator.onLine || recordJobs.current.get(id) === key) return false;
+    recordJobs.current.set(id, key);
+    setSyncing((p) => new Set(p).add(id));
+    try {
+      const signed = signAttestation(sk, r);
+      const relays = await publishAttestation(sk, signed, settingsRef.current.relays);
       const current = receiptsRef.current.find((x) => x.id === id);
-      if (!current || key !== mkRef.current) return;
-      await putRecord({ ...current, signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
-    }).catch(() => undefined);
+      if (!current || key !== mkRef.current || !relays.length) return false;
+      await putRecord({ ...acknowledgeTranscript(current, r, relays), signedEvent: JSON.stringify(signed), relays: [...new Set([...(current.relays ?? []), ...relays])] }, key);
+      return !transcriptNeedsBackup(receiptsRef.current.find((x) => x.id === id) ?? current);
+    } catch { return false; }
+    finally {
+      if (recordJobs.current.get(id) === key) {
+        recordJobs.current.delete(id);
+        if (key === mkRef.current) setSyncing((p) => { const next = new Set(p); next.delete(id); return next; });
+      }
+    }
   }, [sk, putRecord]);
   backupRecordRef.current = backupRecord;
+
+  useEffect(() => {
+    if (status !== "unlocked") return;
+    let stopped = false;
+    const run = async () => {
+      const key = mkRef.current;
+      if (!key || !navigator.onLine) return;
+      for (const r of receiptsRef.current) {
+        if (stopped || key !== mkRef.current || !navigator.onLine) break;
+        if (transcriptNeedsBackup(r) && !syncingRef.current.has(r.id)) await backupRecord(r.id);
+      }
+    };
+    const onOnline = () => { void run(); };
+    const timer = setTimeout(onOnline, 2000);
+    const interval = setInterval(onOnline, 60000);
+    window.addEventListener("online", onOnline);
+    return () => { stopped = true; clearTimeout(timer); clearInterval(interval); window.removeEventListener("online", onOnline); };
+  }, [status, backupRecord, settings.relays]);
 
   const setIncidentDate = useCallback(async (id: string, incidentAt: number) => {
     const key = mkRef.current;
     const r = receiptsRef.current.find((item) => item.id === id);
     if (!key || !r) throw new Error("Unlock the receipt first.");
     await putRecord(editIncidentDate(r, incidentAt), key);
-    backupRecord(id);
+    void backupRecord(id);
   }, [putRecord, backupRecord]);
 
   const setTranscript = useCallback(async (id: string, transcript: string) => {
     const key = mkRef.current;
     const r = receiptsRef.current.find((x) => x.id === id);
-    if (!key || !r) return;
-    await putRecord({ ...r, transcript }, key);
-    backupRecord(id);
+    if (!key || !r) throw new Error("Unlock the receipt first.");
+    await putRecord(withTranscript(r, transcript), key);
+    return backupRecord(id);
   }, [putRecord, backupRecord]);
 
   const readText = useCallback(
@@ -645,19 +677,20 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     const encrypted = await d.get("meta", "deleted-receipts") as Uint8Array | undefined;
     const excluded = new Set(encrypted ? await decryptJson<string[]>(mk, encrypted) : []);
     const found = await fetchAttestations(sk, settings.relays, excluded);
-    const have = new Map(receipts.map((r) => [r.id, r]));
     let n = 0;
     for (const r of found) {
-      const existing = have.get(r.id);
+      if (mk !== mkRef.current) break;
+      const existing = receiptsRef.current.find((item) => item.id === r.id);
       if (existing) {
         // Repair older restored receipts without replacing local notes/text/cases.
         const relays = [...new Set([...(existing.relays ?? []), ...(r.relays ?? [])])];
         const remoteTime = r.signedEvent ? (JSON.parse(r.signedEvent) as { created_at: number }).created_at : 0;
         const localTime = existing.signedEvent ? (JSON.parse(existing.signedEvent) as { created_at: number }).created_at : 0;
         const newProof = r.otsB64 && r.otsB64 !== existing.otsB64 && remoteTime >= localTime;
-        const corrected = (r.incidentUpdatedAt ?? 0) > (existing.incidentUpdatedAt ?? 0)
+        const dated = (r.incidentUpdatedAt ?? 0) > (existing.incidentUpdatedAt ?? 0)
           ? { ...existing, incidentAt: r.incidentAt, incidentUpdatedAt: r.incidentUpdatedAt ?? 0 }
           : existing;
+        const corrected = mergeTranscript(dated, r, true);
         if (newProof && r.otsB64) {
           const { otsVerification: _v, otsCheck: _c, ...rest } = corrected;
           await putRecord({ ...rest, otsB64: r.otsB64, signedEvent: r.signedEvent ?? existing.signedEvent ?? "", relays }, mk);
@@ -731,6 +764,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     reading,
     readText,
     setTranscript,
+    backupTranscript: backupRecord,
     transcribing,
     checkingTimestamps,
     checkTimestamps,

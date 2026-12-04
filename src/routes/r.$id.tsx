@@ -14,6 +14,7 @@ import type { TranscribeProgress } from "@/lib/receipts/transcribe";
 import { timestampLabel } from "@/lib/receipts/timestamps";
 import { MAX_IN_MEMORY_READ_BYTES } from "@/lib/receipts/read-limit";
 import { parseTranscript } from "@/lib/receipts/transcript-import";
+import { transcriptNeedsBackup } from "@/lib/receipts/transcript-sync";
 
 export const Route = createFileRoute("/r/$id")({
   head: () => ({
@@ -136,8 +137,11 @@ function Detail() {
                   const t = parseTranscript(await f.text());
                   if (!t) return void toast.error("No transcript lines were found in that file.");
                   if (r.transcript && !confirm("Replace the current transcript with the imported one?")) return;
-                  await v.setTranscript(r.id, t);
-                  toast.success("Transcript saved, encrypted and backed up.");
+                  try {
+                    const backedUp = await v.setTranscript(r.id, t);
+                    if (backedUp) toast.success("Transcript saved and accepted by a Nostr relay.");
+                    else toast.info("Transcript saved on this device. Nostr backup is pending; it will retry while unlocked and online.");
+                  } catch (error) { toast.error(`Couldn't save transcript: ${error instanceof Error ? error.message : String(error)}`); }
                 }}
               />
             </label>
@@ -150,6 +154,16 @@ function Detail() {
           {r.transcript
             ? <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded-md border bg-card p-3 text-sm">{r.transcript}</pre>
             : r.transcript === "" && <p className="mt-2 text-sm text-muted-foreground">No speech was found.</p>}
+          {r.transcript !== undefined && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{v.syncing.has(r.id) ? "Backing up transcript…" : transcriptNeedsBackup(r) ? "Transcript saved on this device · Nostr backup pending" : "Transcript backed up to Nostr"}</span>
+              <Button size="sm" variant="secondary" disabled={v.syncing.has(r.id)} onClick={async () => {
+                const accepted = await v.backupTranscript(r.id);
+                if (accepted) toast.success("Transcript accepted by a Nostr relay.");
+                else toast.info("Transcript backup is pending. Keep the vault unlocked and online to retry.");
+              }}><RefreshCw className="h-4 w-4" /> Back up transcript</Button>
+            </div>
+          )}
         </section>
       )}
 

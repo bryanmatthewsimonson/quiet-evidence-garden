@@ -2,6 +2,7 @@ import { finalizeEvent, getPublicKey, verifyEvent, SimplePool, type Event } from
 import * as nip44 from "nostr-tools/nip44";
 import { createRumor, createSeal, wrapEvent, unwrapEvent } from "nostr-tools/nip59";
 import type { Receipt } from "./types";
+import { mergeTranscript } from "./transcript-sync";
 
 export const RECEIPT_KIND = 30078;
 
@@ -62,10 +63,10 @@ export async function requestRelayDeletion(sk: Uint8Array, id: string, relays: s
   } finally { pool.close(relays); }
 }
 
-type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays" | "otsVerification" | "otsCheck">;
+type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays" | "otsVerification" | "otsCheck" | "transcriptSyncedAt">;
 
 function payloadOf(r: Receipt): PublicPayload {
-  const { text: _t, signedEvent: _s, relays: _r, otsVerification: _v, otsCheck: _c, ...rest } = r;
+  const { text: _t, signedEvent: _s, relays: _r, otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, ...rest } = r;
   return rest;
 }
 
@@ -123,7 +124,7 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[], exclud
       if (rumor.kind !== RECEIPT_KIND || rumor.pubkey !== pk) continue;
       const signed = JSON.parse(rumor.content) as Event;
       if (!verifyEvent(signed) || signed.pubkey !== pk) continue;
-      const { otsVerification: _v, otsCheck: _c, ...payload } = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
+      const { otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, ...payload } = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
       // Relay locations are deliberately excluded from the encrypted payload;
       // record only the relays that actually returned this gift-wrap.
       const sources = [...(pool.seenOn.get(w.id) ?? [])].map((relay) => relay.url);
@@ -131,7 +132,9 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[], exclud
       const previousTime = previous?.signedEvent ? (JSON.parse(previous.signedEvent) as Event).created_at : -1;
       const previousEdit = previous?.incidentUpdatedAt ?? 0;
       const payloadEdit = payload.incidentUpdatedAt ?? 0;
-      const newest = previous && (previousEdit > payloadEdit || (previousEdit === payloadEdit && previousTime > signed.created_at)) ? previous : { ...payload, signedEvent: JSON.stringify(signed) };
+      const incoming = { ...payload, signedEvent: JSON.stringify(signed), ...(payload.transcript !== undefined ? { transcriptSyncedAt: payload.transcriptUpdatedAt ?? 0 } : {}) };
+      const keepPrevious = previous && (previousEdit > payloadEdit || (previousEdit === payloadEdit && previousTime > signed.created_at));
+      const newest = keepPrevious ? mergeTranscript(previous, incoming, true) : previous ? mergeTranscript(incoming, previous, true) : incoming;
       out.set(payload.id, {
         ...newest,
         relays: [...new Set([...(previous?.relays ?? []), ...sources])],

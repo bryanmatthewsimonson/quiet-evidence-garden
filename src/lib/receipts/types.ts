@@ -59,6 +59,10 @@ export interface Receipt {
   ocrText?: string;
   /** "[mm:ss] words" lines, transcribed on device or imported; included in the encrypted Nostr record */
   transcript?: string;
+  /** Encrypted transcript revision shared by imports and speech recognition. */
+  transcriptUpdatedAt?: number;
+  /** Local acknowledgement of the transcript revision accepted by a relay. Never published. */
+  transcriptSyncedAt?: number;
   /** base64 .ots proof */
   otsB64?: string;
   /** Local verification only: never trust a remote claim of confirmation. */

@@ -12,6 +12,7 @@
 - [x] On-device transcription of audio/video with timestamped transcripts, search snippets and dossier export.
 
 # Safety and cases
+- [x] Repair transcript record-only backup/retry and cross-device restore for imported and app-generated transcripts; 88 tests passed, TXT/VTT/SRT imports restored from real default relays in fresh and existing mobile-size profiles. Physical iPhone and the user's long transcripts remain unverified.
 - [x] Edit incident dates without changing originals/proofs; corrected 2024 date restored from default relays after local-only deletion.
 - [x] Request relay deletion with encrypted restore exclusions; same-device and fresh-device restore tested against default relays, desktop/mobile warnings verified, 82 tests passed. Relay erasure remains unprovable; legacy wraps cannot be physically removed and Blossom files are unchanged.
 - [x] Automatic OpenTimestamps upgrades, on-device Bitcoin verification, manual checks and privacy switch (two agreeing public block services; not full-node validation).
