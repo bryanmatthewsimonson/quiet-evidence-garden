@@ -10,6 +10,8 @@
 <!-- LOVABLE:END -->
 
 ## Architecture
+- Incident-date corrections change only encrypted metadata, with an edit revision for restore; original bytes, capture time and timestamp proofs are immutable.
+- Relay deletion uses NIP-09 signed by a per-receipt HMAC-derived gift-wrap key plus encrypted self-addressed deletion markers and local encrypted exclusions; legacy random-key wraps cannot be physically deleted, and relay acceptance never proves erasure.
 - Receipts is client-only and zero-knowledge: all data is encrypted in the browser (src/lib/receipts) and stored in IndexedDB, Nostr relays (gift-wrapped NIP-44 self-encrypted events) and Blossom servers — never add a central database or send plaintext to any server, because users' safety depends on nobody else holding their evidence.
 - The vault UI is mounted under <ClientOnly> in __root; routes read state via useVault(), since IndexedDB/WebCrypto don't exist during SSR.
 - Screen capture uses browser permission prompts, native-size PNG frames, and MediaRecorder; capture streams and audio mixing are released on stop/unmount so locking the vault ends capture. Captured files enter the existing local-encryption pipeline, never a central service.

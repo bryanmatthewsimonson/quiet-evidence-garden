@@ -43,6 +43,8 @@ export interface Receipt {
   id: string;
   createdAt: number;
   incidentAt: number;
+  /** Time of the latest user correction; the original file and capture time never change. */
+  incidentUpdatedAt?: number;
   title: string;
   category: Category;
   people: string[];

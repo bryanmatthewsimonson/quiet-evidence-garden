@@ -1,6 +1,7 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { ArrowLeft, BadgeCheck, Download, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Download, RefreshCw, TriangleAlert } from "lucide-react";
+import { DateEditor, DeleteReceipt } from "@/components/receipts/ReceiptEditing";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useVault } from "@/lib/receipts/vault";
@@ -37,7 +38,6 @@ function transcribeLabel(p: TranscribeProgress | undefined) {
 function Detail() {
   const { id } = Route.useParams();
   const v = useVault();
-  const nav = useNavigate();
   const r = v.receipts.find((x) => x.id === id);
   const [file, setFile] = useState<Blob | null>(null);
   const [url, setUrl] = useState<string>("");
@@ -80,6 +80,7 @@ function Detail() {
             {new Date(r.incidentAt).toLocaleString()} · {CATEGORIES.find((c) => c.value === r.category)?.label}
             {r.people.length > 0 && ` · ${r.people.join(", ")}`}
           </p>
+          <DateEditor receipt={r} />
         </div>
         <SyncBadge r={r} syncing={v.syncing.has(r.id)} />
       </div>
@@ -201,17 +202,7 @@ function Detail() {
         <Button variant="secondary" disabled={v.syncing.has(r.id)} onClick={() => v.resync(r.id).then(() => toast.success("Backup retried"))}>
           <RefreshCw className="h-4 w-4" /> Retry backup
         </Button>
-        <Button
-          variant="ghost"
-          className="ml-auto text-destructive"
-          onClick={async () => {
-            if (!confirm("Delete this receipt from this device? Encrypted backups stay unreadable without it.")) return;
-            await v.deleteReceipt(r.id);
-            nav({ to: "/" });
-          }}
-        >
-          <Trash2 className="h-4 w-4" /> Delete
-        </Button>
+        <DeleteReceipt receipt={r} />
       </div>
     </main>
   );

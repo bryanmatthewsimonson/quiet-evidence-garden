@@ -22,7 +22,8 @@ import { normalizeCase } from "./cases";
 import { assertInMemoryRead } from "./read-limit";
 import { ocrImage, stopOcr } from "./ocr";
 import { stopTranscriber, transcribe, type TranscribeProgress } from "./transcribe";
-import { downloadBlob, fetchAttestations, publishAttestation, signAttestation, uploadBlob } from "./nostr";
+import { downloadBlob, fetchAttestations, publishAttestation, requestRelayDeletion, signAttestation, uploadBlob, type RelayDeletionResult } from "./nostr";
+import { editIncidentDate } from "./dates";
 import { DEFAULT_SETTINGS, kindFromMime, type Category, type Receipt, type Settings } from "./types";
 
 type Status = "loading" | "new" | "locked" | "unlocked";
@@ -123,6 +124,8 @@ interface VaultCtx {
   setCases: (id: string, cases: string[]) => Promise<void>;
   addReceipt: (input: NewReceiptInput, onProgress?: (complete: number, total: number) => void) => Promise<Receipt>;
   deleteReceipt: (id: string) => Promise<void>;
+  deleteFromRelays: (id: string) => Promise<RelayDeletionResult>;
+  setIncidentDate: (id: string, incidentAt: number) => Promise<void>;
   resync: (id: string) => Promise<void>;
   getFile: (r: Receipt) => Promise<Uint8Array | null>;
   getFileBlob: (r: Receipt) => Promise<Blob | null>;
@@ -475,11 +478,29 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const deleteReceipt = useCallback(async (id: string) => {
     const d = await store();
     const r = receipts.find((x) => x.id === id);
+    receiptsRef.current = receiptsRef.current.filter((x) => x.id !== id);
+    setReceipts((p) => p.filter((x) => x.id !== id));
+    timestampJobs.current.get(id)?.abort();
     await d.delete("records", id);
     if (r) await deleteStoredFile(d, r.file.encSha256);
     receiptsRef.current = receiptsRef.current.filter((x) => x.id !== id);
     setReceipts((p) => p.filter((x) => x.id !== id));
   }, [receipts]);
+
+  const deleteFromRelays = useCallback(async (id: string) => {
+    const key = mkRef.current;
+    const r = receiptsRef.current.find((item) => item.id === id);
+    if (!key || !sk || !r) throw new Error("Unlock the receipt first.");
+    if (syncingRef.current.has(id)) throw new Error("Wait for the current backup to finish, then try again.");
+    const d = await store();
+    const result = await requestRelayDeletion(sk, id, [...new Set([...settingsRef.current.relays, ...(r.relays ?? [])])]);
+    if (key !== mkRef.current) throw new Error("Vault locked. Unlock and retry to remove the local copy.");
+    const encrypted = await d.get("meta", "deleted-receipts") as Uint8Array | undefined;
+    const ids = encrypted ? await decryptJson<string[]>(key, encrypted) : [];
+    await d.put("meta", await encryptJson(key, [...new Set([...ids, id])]), "deleted-receipts");
+    await deleteReceipt(id);
+    return result;
+  }, [sk, deleteReceipt]);
 
   const getFileBlob = useCallback(
     async (r: Receipt) => {
@@ -568,6 +589,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, [sk, putRecord]);
   backupRecordRef.current = backupRecord;
 
+  const setIncidentDate = useCallback(async (id: string, incidentAt: number) => {
+    const key = mkRef.current;
+    const r = receiptsRef.current.find((item) => item.id === id);
+    if (!key || !r) throw new Error("Unlock the receipt first.");
+    await putRecord(editIncidentDate(r, incidentAt), key);
+    backupRecord(id);
+  }, [putRecord, backupRecord]);
+
   const setTranscript = useCallback(async (id: string, transcript: string) => {
     const key = mkRef.current;
     const r = receiptsRef.current.find((x) => x.id === id);
@@ -612,7 +641,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
   const restore = useCallback(async () => {
     if (!sk || !mk) return 0;
-    const found = await fetchAttestations(sk, settings.relays);
+    const d = await store();
+    const encrypted = await d.get("meta", "deleted-receipts") as Uint8Array | undefined;
+    const excluded = new Set(encrypted ? await decryptJson<string[]>(mk, encrypted) : []);
+    const found = await fetchAttestations(sk, settings.relays, excluded);
     const have = new Map(receipts.map((r) => [r.id, r]));
     let n = 0;
     for (const r of found) {
@@ -623,11 +655,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const remoteTime = r.signedEvent ? (JSON.parse(r.signedEvent) as { created_at: number }).created_at : 0;
         const localTime = existing.signedEvent ? (JSON.parse(existing.signedEvent) as { created_at: number }).created_at : 0;
         const newProof = r.otsB64 && r.otsB64 !== existing.otsB64 && remoteTime >= localTime;
+        const corrected = (r.incidentUpdatedAt ?? 0) > (existing.incidentUpdatedAt ?? 0)
+          ? { ...existing, incidentAt: r.incidentAt, incidentUpdatedAt: r.incidentUpdatedAt ?? 0 }
+          : existing;
         if (newProof && r.otsB64) {
-          const { otsVerification: _v, otsCheck: _c, ...rest } = existing;
+          const { otsVerification: _v, otsCheck: _c, ...rest } = corrected;
           await putRecord({ ...rest, otsB64: r.otsB64, signedEvent: r.signedEvent ?? existing.signedEvent ?? "", relays }, mk);
-        } else if (relays.length > (existing.relays?.length ?? 0)) {
-          await putRecord({ ...existing, relays }, mk);
+        } else if (corrected !== existing || relays.length > (existing.relays?.length ?? 0)) {
+          await putRecord({ ...corrected, relays }, mk);
         }
         continue;
       }
@@ -683,6 +718,8 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     setCases,
     addReceipt,
     deleteReceipt,
+    deleteFromRelays,
+    setIncidentDate,
     resync,
     getFile,
     getFileBlob,
