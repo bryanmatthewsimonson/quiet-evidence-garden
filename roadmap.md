@@ -29,3 +29,6 @@
 - [x] Verify same-origin OCR, disconnected save/lock/unlock/search/export, and preview worker safeguards (29 tests passed).
 - [ ] Verify generated production sw.js, offline reopening, and Docker deployment; blocked until production build artifacts are available (preview does not emit/register a worker).
 - [ ] Publish source repository; requires the owner's repository connection and visibility choice.
+
+# Large-file verification
+- [ ] Retry the 6 GiB encrypted save and on-device read-back with progress logging and the maximum one-hour test window; remote file-server backup is not covered.
