@@ -41,13 +41,107 @@ export function toMono(channels: Float32Array[]): Float32Array {
   return out;
 }
 
-async function decode16k(bytes: Uint8Array): Promise<Float32Array> {
-  const ctx = new AudioContext({ sampleRate: 16000 });
+/** Linear resample of one mono block to 16 kHz. */
+export function resampleTo16k(input: Float32Array, rate: number): Float32Array {
+  if (rate === RATE) return input;
+  const ratio = rate / RATE;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const x = i * ratio;
+    const j = Math.floor(x);
+    const f = x - j;
+    out[i] = (input[j] ?? 0) * (1 - f) + (input[j + 1] ?? input[j] ?? 0) * f;
+  }
+  return out;
+}
+
+function concat(parts: Float32Array[]): Float32Array {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+async function decodeWithAudioContext(bytes: Uint8Array): Promise<Float32Array> {
+  const ctx = new AudioContext({ sampleRate: RATE });
   try {
     const buf = await ctx.decodeAudioData(bytes.slice().buffer as ArrayBuffer);
     return toMono(Array.from({ length: buf.numberOfChannels }, (_, i) => buf.getChannelData(i)));
   } finally {
     void ctx.close();
+  }
+}
+
+/** Fallback for MP4/M4A/MOV audio that decodeAudioData rejects: demux with mp4box and decode with WebCodecs, block by block. */
+export async function decodeMp4WithWebCodecs(bytes: Uint8Array): Promise<Float32Array> {
+  if (typeof AudioDecoder === "undefined") throw new Error("This browser can't decode this recording's audio format");
+  const { createFile } = await import("mp4box");
+  const file = createFile();
+  const parts: Float32Array[] = [];
+  let failure: Error | null = null;
+  const decoder = new AudioDecoder({
+    output: (data) => {
+      try {
+        const channels = Array.from({ length: data.numberOfChannels }, (_, c) => {
+          const ch = new Float32Array(data.numberOfFrames);
+          data.copyTo(ch, { planeIndex: c, format: "f32-planar" });
+          return ch;
+        });
+        parts.push(resampleTo16k(toMono(channels), data.sampleRate));
+      } finally {
+        data.close();
+      }
+    },
+    error: (e) => { failure = e instanceof Error ? e : new Error(String(e)); },
+  });
+  const ready = new Promise<void>((resolve, reject) => {
+    file.onError = (_m: string, msg: string) => reject(new Error(msg || "Couldn't read this recording's container"));
+    file.onReady = (info) => {
+      const track = info.audioTracks[0];
+      if (!track) return reject(new Error("No audio track was found in this recording"));
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const trak = file.getTrackById(track.id) as any;
+      const entry = trak?.mdia?.minf?.stbl?.stsd?.entries?.[0];
+      const dsi = entry?.esds?.esd?.descs?.[0]?.descs?.[0]?.data as Uint8Array | undefined;
+      const config: AudioDecoderConfig = {
+        codec: track.codec.startsWith("mp4a") && track.codec.split(".").length < 3 ? "mp4a.40.2" : track.codec,
+        sampleRate: track.audio?.sample_rate ?? 44100,
+        numberOfChannels: track.audio?.channel_count ?? 2,
+        ...(dsi ? { description: dsi } : {}),
+      };
+      try { decoder.configure(config); } catch (e) { return reject(e); }
+      file.onSamples = (_id, _user, samples) => {
+        for (const s of samples) {
+          if (!s.data) continue;
+          decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: (s.cts * 1e6) / s.timescale, duration: (s.duration * 1e6) / s.timescale, data: s.data }));
+        }
+      };
+      file.setExtractionOptions(track.id, null, { nbSamples: 500 });
+      file.start();
+      resolve();
+    };
+  });
+  const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer & { fileStart: number };
+  buf.fileStart = 0;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  file.appendBuffer(buf as any);
+  file.flush();
+  await ready;
+  await decoder.flush();
+  decoder.close();
+  if (failure) throw failure;
+  return concat(parts);
+}
+
+export async function decode16k(bytes: Uint8Array): Promise<Float32Array> {
+  try {
+    return await decodeWithAudioContext(bytes);
+  } catch (first) {
+    try {
+      return await decodeMp4WithWebCodecs(bytes);
+    } catch (second) {
+      throw new Error(`Unable to decode audio (${second instanceof Error ? second.message : String(second)})`, { cause: first });
+    }
   }
 }
 

@@ -18,3 +18,10 @@ describe("transcript formatting", () => {
     expect(Array.from(toMono([new Float32Array([1, 0]), new Float32Array([0, 1])]))).toEqual([0.5, 0.5]);
   });
 });
+
+import { resampleTo16k } from "./transcribe";
+describe("resampleTo16k", () => {
+  it("keeps duration when downsampling 48 kHz", () => {
+    expect(resampleTo16k(new Float32Array(48000), 48000).length).toBe(16000);
+  });
+});
