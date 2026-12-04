@@ -4,7 +4,6 @@ import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
 import { buildTimeline } from "@/lib/receipts/cases";
 import { DossierExport } from "@/components/receipts/DossierExport";
-import { TimestampBadge } from "@/components/receipts/TimestampBadge";
 import { KIND_ICON } from "@/components/receipts/kind-icons";
 
 export const Route = createFileRoute("/cases/$name")({
@@ -73,7 +72,6 @@ function CasePage() {
                       {CATEGORIES.find((c) => c.value === r.category)?.label}
                       {r.people.length > 0 && ` · ${r.people.join(", ")}`}
                     </p>
-                    <TimestampBadge r={r} />
                     {r.notes && <p className="mt-2 line-clamp-2 text-sm">{r.notes}</p>}
                   </Link>
                 </li>

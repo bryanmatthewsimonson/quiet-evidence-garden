@@ -15,7 +15,7 @@
 - [x] Edit incident dates without changing originals/proofs; corrected 2024 date restored from default relays after local-only deletion.
 - [x] Request relay deletion with encrypted restore exclusions; same-device and fresh-device restore tested against default relays, desktop/mobile warnings verified, 82 tests passed. Relay erasure remains unprovable; legacy wraps cannot be physically removed and Blossom files are unchanged.
 - [x] Automatic OpenTimestamps upgrades, on-device Bitcoin verification, manual checks and privacy switch (two agreeing public block services; not full-node validation).
-- [x] Timestamp markers/filter and pre-export checking with verified proof details in dossiers.
+- [x] Timestamp status on the receipt page only, plus filter and pre-export checking with verified proof details in dossiers (library and case timeline rows carry no timestamp status).
 - [x] Stronger gold donation accents; public historical proof verified against live Bitcoin services, pending/automatic/offline checks, lock/unlock, library/case ZIP exports and mobile layouts.
 - [x] Correct restored Nostr backup status and refresh relay confirmations for previously restored receipts.
 - [x] Remove disguise/camouflage; restore standard passcode locking for all devices while preserving quick hide and Cases.

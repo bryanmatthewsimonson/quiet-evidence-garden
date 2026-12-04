@@ -8,7 +8,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useVault } from "@/lib/receipts/vault";
 import { CATEGORIES } from "@/lib/receipts/types";
 import { DossierExport } from "@/components/receipts/DossierExport";
-import { TimestampBadge } from "@/components/receipts/TimestampBadge";
 import { timestampStatus } from "@/lib/receipts/timestamps";
 import { snippet } from "@/lib/receipts/ocr";
 import { SyncBadge } from "@/components/receipts/SyncBadge";
@@ -140,7 +139,6 @@ function Library() {
                           {new Date(r.incidentAt).toLocaleString()} · {CATEGORIES.find((c) => c.value === r.category)?.label}
                           {r.people.length > 0 && ` · ${r.people.join(", ")}`}
                         </p>
-                        <TimestampBadge r={r} />
                         {found && <p className="mt-1 line-clamp-2 text-xs"><span className="text-seal">Text in image:</span> {found}</p>}
                         {said && <p className="mt-1 line-clamp-2 text-xs"><span className="text-seal">Said in recording:</span> {said}</p>}
                       </div>
