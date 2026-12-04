@@ -31,4 +31,4 @@
 - [ ] Publish source repository; requires the owner's repository connection and visibility choice.
 
 # Large-file verification
-- [ ] Retry the 6 GiB encrypted save and on-device read-back with progress logging and the maximum one-hour test window; remote file-server backup is not covered.
+- [ ] Retry the 6 GiB encrypted save and on-device read-back in a persistent browser profile with progress logging and the maximum one-hour window; the private test profile hit its storage quota, and remote file-server backup is not covered.
