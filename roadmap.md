@@ -1,4 +1,5 @@
 # Capture evidence
+- [x] Make arbitrary-file saving explicit; emails, documents, PDFs and unknown file types saved, verified and downloaded byte-identically in Chromium (12 targeted tests passed).
 - [x] Fix multi-GB file saving with chunked reading, encryption, local storage and backup (600 MB save verified in Chromium; a real 3 GB file in Edge unverified).
 - [x] Add a dedicated Record video tab with in-browser camera/audio recording and encrypted saving.
 - [x] Verify video recording, permission errors, and cleanup on lock with tests and desktop/mobile checks (simulated camera/microphone; physical devices unverified).

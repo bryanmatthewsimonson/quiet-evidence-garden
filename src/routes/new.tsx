@@ -101,7 +101,7 @@ function NewReceipt() {
       <p className="mt-1 text-sm text-muted-foreground">Saved exactly as-is. Originals are never compressed or altered.</p>
 
       <div className="mt-6 flex flex-wrap gap-2">
-        {tab("file", FileUp, "Photo, video or file")}
+        {tab("file", FileUp, "Any file")}
         {tab("text", Type, "Paste text")}
         {tab("audio", Mic, "Record audio")}
         {tab("video", Video, "Record video")}
@@ -129,7 +129,7 @@ function NewReceipt() {
               <Button variant="secondary" onClick={() => camRef.current?.click()}><Camera className="h-4 w-4" /> Take photo</Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Screenshots, photos of a screen, exported chats, emails saved as .eml, PDFs, meeting recordings — any size.
+              Emails (.eml, .msg), documents (.docx), PDFs, spreadsheets, exported chats, photos, recordings — any file type, kept unchanged.
               Large files are encrypted in chunks. Keep enough free device storage; public backup servers may have their own size limits.
             </p>
           </div>
