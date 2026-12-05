@@ -89,7 +89,10 @@ export async function requestRelayDeletion(sk: Uint8Array, id: string, relays: s
     }
     const marker = wrapEvent({ kind: 5, content: JSON.stringify({ type: "receipts-deletion-v1", id }), tags: [] }, sk, pk);
     const markerResults = await Promise.allSettled(pool.publish(relays, marker).map((p) => withTimeout(p, 8000)));
-    const markerRelays = relays.filter((_, index) => markerResults[index]?.status === "fulfilled");
+    // Count a marker only where it can be read back, so other devices will skip this receipt.
+    const readable = await Promise.all(relays.map(async (relay, index) => markerResults[index]?.status === "fulfilled" &&
+      (await pool.querySync([relay], { ids: [marker.id] }, { maxWait: 8000 }).catch(() => [])).some((e) => e.id === marker.id)));
+    const markerRelays = relays.filter((_, index) => readable[index]);
     if (!markerRelays.length) throw new Error("No relay accepted the deletion marker. Your receipt is still here; reconnect and try again.");
     let acceptedRequests = 0;
     for (let offset = 0; offset < targets.length; offset += 100) {
@@ -265,6 +268,9 @@ export async function uploadBlob(
         body: blob as BodyInit,
       });
       if (!res.ok) throw new Error(String(res.status));
+      // Count a server only once it serves the blob back (BUD-01 HEAD /<sha256>).
+      const check = await fetch(`${s.replace(/\/$/, "")}/${sha}`, { method: "HEAD" });
+      if (!check.ok) throw new Error(`not stored: ${check.status}`);
       return s;
     }),
   );
