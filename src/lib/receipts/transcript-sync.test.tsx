@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateSecretKey, getPublicKey, type Event } from "nostr-tools";
 import * as nip44 from "nostr-tools/nip44";
 import { acknowledgeTranscript, mergeTranscript, transcriptNeedsBackup, withTranscript } from "./transcript-sync";
-import { createReceiptWrap, fetchAttestations, signAttestation } from "./nostr";
+import { createReceiptWrap, createReceiptWraps, fetchAttestations, MAX_WRAP_BYTES, publishAttestation, signAttestation } from "./nostr";
 import { parseTranscript } from "./transcript-import";
 import { VaultProvider, useVault } from "./vault";
 import type { Receipt } from "./types";
 
-const network = vi.hoisted(() => ({ events: [] as Event[], sent: [] as Event[], reject: false }));
+const network = vi.hoisted(() => ({ events: [] as Event[], sent: [] as Event[], reject: false, drop: false }));
 const storage = vi.hoisted(() => new Map<string, Map<string, Map<string, unknown>>>());
 vi.mock("idb", () => ({ openDB: async (name: string) => {
   let stores = storage.get(name);
@@ -26,7 +26,7 @@ vi.mock("nostr-tools", async (original) => ({
     async querySync() { return network.events; }
     publish(relays: string[], event: Event) {
       network.sent.push(event);
-      if (!network.reject) network.events.push(event);
+      if (!network.reject && !network.drop) network.events.push(event);
       return relays.map(() => network.reject ? Promise.reject(new Error("rejected")) : Promise.resolve());
     }
     close() {}
@@ -52,7 +52,7 @@ async function addAudio() {
   await waitFor(() => expect(getVault().syncing.size).toBe(0));
   return id;
 }
-beforeEach(() => { network.events = []; network.sent = []; network.reject = false; vault = undefined; for (const tables of storage.values()) for (const t of tables.values()) t.clear(); });
+beforeEach(() => { network.events = []; network.sent = []; network.reject = false; network.drop = false; vault = undefined; for (const tables of storage.values()) for (const t of tables.values()) t.clear(); });
 afterEach(() => { cleanup(); });
 
 describe("transcript revisions", () => {
@@ -138,5 +138,35 @@ describe("vault transcript backup", () => {
     await act(async () => { await getVault().restore(); });
     expect(current(id).transcript).toBe("[00:12] Alice: retry evidence");
     expect(transcriptNeedsBackup(current(id))).toBe(false);
+  });
+});
+describe("long transcripts on size-limited relays", () => {
+  const longTranscript = Array.from({ length: 1800 }, (_, i) => `[${Math.floor(i / 10)}:${String((i * 6) % 60).padStart(2, "0")}] Speaker ${i % 3}: what was said in this part of the three-hour meeting`).join("\n");
+  it("splits a three-hour transcript into parts every relay accepts and restores it intact", async () => {
+    const sk = generateSecretKey();
+    const signed = signAttestation(sk, withTranscript(receipt, longTranscript, 5));
+    const wraps = await createReceiptWraps(sk, signed);
+    expect(wraps.length).toBeGreaterThan(1);
+    for (const w of wraps) expect(JSON.stringify(w).length).toBeLessThanOrEqual(MAX_WRAP_BYTES);
+    network.events = [...wraps].reverse();
+    const restored = (await fetchAttestations(sk, []))[0];
+    expect(restored?.transcript).toBe(longTranscript);
+    expect(transcriptNeedsBackup(restored!)).toBe(false);
+  });
+  it("does not restore a split record with a missing part", async () => {
+    const sk = generateSecretKey();
+    const wraps = await createReceiptWraps(sk, signAttestation(sk, withTranscript(receipt, longTranscript, 5)));
+    network.events = wraps.slice(1);
+    expect(await fetchAttestations(sk, [])).toEqual([]);
+  });
+  it("does not count a relay that answers OK but never returns the backup", async () => {
+    const sk = generateSecretKey();
+    network.drop = true;
+    expect(await publishAttestation(sk, signAttestation(sk, receipt), ["wss://silent.example"])).toEqual([]);
+    network.drop = false;
+    expect(await publishAttestation(sk, signAttestation(sk, receipt), ["wss://stores.example"])).toEqual(["wss://stores.example"]);
+  });
+  it("re-sends a transcript that was only acknowledged with OK before read-back checks existed", () => {
+    expect(transcriptNeedsBackup({ ...withTranscript(receipt, "[00:01] hi", 5), transcriptSyncedAt: 5 })).toBe(true);
   });
 });

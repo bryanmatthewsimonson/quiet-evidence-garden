@@ -13,6 +13,7 @@
 
 # Safety and cases
 - [x] Repair transcript record-only backup/retry and cross-device restore for imported and app-generated transcripts; 88 tests passed, TXT/VTT/SRT imports restored from real default relays in fresh and existing mobile-size profiles. Physical iPhone and the user's long transcripts remain unverified.
+- [x] Long transcripts: split records into relay-sized parts and confirm backups by reading them back (Damus accepts but never returns gift wraps; Primal caps them at 32 KB). A 3-hour, 151 KB transcript restored intact from nos.lol and Primal. Physical iPhone restore of the user's transcripts remains unverified.
 - [x] Edit incident dates without changing originals/proofs; corrected 2024 date restored from default relays after local-only deletion.
 - [x] Request relay deletion with encrypted restore exclusions; same-device and fresh-device restore tested against default relays, desktop/mobile warnings verified, 82 tests passed. Relay erasure remains unprovable; legacy wraps cannot be physically removed and Blossom files are unchanged.
 - [x] Automatic OpenTimestamps upgrades, on-device Bitcoin verification, manual checks and privacy switch (two agreeing public block services; not full-node validation).

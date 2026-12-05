@@ -6,14 +6,14 @@ export function withTranscript(r: Receipt, transcript: string, now = Date.now())
 }
 
 export function transcriptNeedsBackup(r: Receipt): boolean {
-  return r.transcript !== undefined && r.transcriptSyncedAt !== (r.transcriptUpdatedAt ?? 0);
+  return r.transcript !== undefined && (r.transcriptSyncedAt !== (r.transcriptUpdatedAt ?? 0) || !r.transcriptReadBack);
 }
 
 /** Only acknowledge the exact revision accepted by a relay, not a later local edit. */
 export function acknowledgeTranscript(current: Receipt, published: Receipt, relays: string[]): Receipt {
   if (!relays.length || published.transcript === undefined || current.transcript !== published.transcript ||
       current.transcriptUpdatedAt !== published.transcriptUpdatedAt) return current;
-  return { ...current, transcriptSyncedAt: published.transcriptUpdatedAt ?? 0 };
+  return { ...current, transcriptSyncedAt: published.transcriptUpdatedAt ?? 0, transcriptReadBack: true };
 }
 
 function eventTime(r: Receipt): number {
@@ -29,10 +29,10 @@ export function mergeTranscript(local: Receipt, remote: Receipt, confirmed = fal
   const takeRemote = local.transcript === undefined || remoteRevision > localRevision ||
     (remoteRevision === localRevision && !transcriptNeedsBackup(local) && eventTime(remote) > eventTime(local));
   if (!takeRemote) return local;
-  const { transcriptSyncedAt: _old, transcriptUpdatedAt: _revision, ...rest } = local;
+  const { transcriptSyncedAt: _old, transcriptReadBack: _read, transcriptUpdatedAt: _revision, ...rest } = local;
   return {
     ...rest, transcript: remote.transcript,
     ...(remote.transcriptUpdatedAt !== undefined ? { transcriptUpdatedAt: remote.transcriptUpdatedAt } : {}),
-    ...(confirmed ? { transcriptSyncedAt: remoteRevision } : {}),
+    ...(confirmed ? { transcriptSyncedAt: remoteRevision, transcriptReadBack: true } : {}),
   };
 }

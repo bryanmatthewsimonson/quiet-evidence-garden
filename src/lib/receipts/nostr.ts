@@ -14,13 +14,46 @@ async function receiptWrapKey(sk: Uint8Array, id: string): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`receipts/gift-wrap/v1/${id}`)));
 }
 
-export async function createReceiptWrap(sk: Uint8Array, signed: Event): Promise<Event> {
-  const id = signed.tags.find((tag) => tag[0] === "d")?.[1];
-  if (!id) throw new Error("Missing receipt identity");
+async function wrapForReceipt(sk: Uint8Array, id: string, content: string): Promise<Event> {
   const pk = getPublicKey(sk);
   const key = await receiptWrapKey(sk, id);
-  const seal = createSeal(createRumor({ kind: RECEIPT_KIND, content: JSON.stringify(signed), tags: [] }, sk), sk, pk);
+  const seal = createSeal(createRumor({ kind: RECEIPT_KIND, content, tags: [] }, sk), sk, pk);
   return finalizeEvent({ kind: 1059, created_at: Math.floor(Date.now() / 1000 - Math.random() * 172800), tags: [["p", pk]], content: nip44.encrypt(JSON.stringify(seal), nip44.getConversationKey(key, pk)) }, key);
+}
+
+function receiptIdOf(signed: Event): string {
+  const id = signed.tags.find((tag) => tag[0] === "d")?.[1];
+  if (!id) throw new Error("Missing receipt identity");
+  return id;
+}
+
+export async function createReceiptWrap(sk: Uint8Array, signed: Event): Promise<Event> {
+  return wrapForReceipt(sk, receiptIdOf(signed), JSON.stringify(signed));
+}
+
+/**
+ * Public relays cap event sizes (relay.primal.net rejects gift wraps over 32 KiB,
+ * nos.lol rejects ~128 KiB), so long transcripts are split into several
+ * gift-wrapped parts. The receipt's signature authenticates the reassembled record.
+ */
+export const MAX_WRAP_BYTES = 30000;
+const PART_TYPE = "receipts-record-part-v1";
+interface RecordPart { type: typeof PART_TYPE; id: string; event: string; index: number; count: number; data: string }
+
+export async function createReceiptWraps(sk: Uint8Array, signed: Event): Promise<Event[]> {
+  const whole = await createReceiptWrap(sk, signed);
+  if (JSON.stringify(whole).length <= MAX_WRAP_BYTES) return [whole];
+  const id = receiptIdOf(signed);
+  const json = JSON.stringify(signed);
+  for (let size = 9000; size >= 1000; size = Math.floor(size * 0.8)) {
+    const count = Math.ceil(json.length / size);
+    const wraps = await Promise.all(Array.from({ length: count }, (_, index) => {
+      const part: RecordPart = { type: PART_TYPE, id, event: signed.id, index, count, data: json.slice(index * size, (index + 1) * size) };
+      return wrapForReceipt(sk, id, JSON.stringify(part));
+    }));
+    if (wraps.every((w) => JSON.stringify(w).length <= MAX_WRAP_BYTES)) return wraps;
+  }
+  throw new Error("This record is too large to back up to Nostr relays");
 }
 
 export interface RelayDeletionResult { markerRelays: string[]; acceptedRequests: number; legacyEvents: number }
@@ -32,7 +65,7 @@ export async function requestRelayDeletion(sk: Uint8Array, id: string, relays: s
   const key = await receiptWrapKey(sk, id);
   const author = getPublicKey(key);
   try {
-    const wraps = await pool.querySync(relays, { kinds: [1059], "#p": [pk] }, { maxWait: 8000 });
+    const wraps = await queryAll(pool, relays, pk);
     const targets: string[] = [];
     let legacyEvents = 0;
     const conv = nip44.getConversationKey(sk, pk);
@@ -41,7 +74,12 @@ export async function requestRelayDeletion(sk: Uint8Array, id: string, relays: s
         if (!verifyEvent(wrap)) continue;
         const rumor = unwrapEvent(wrap, sk);
         if (rumor.pubkey !== pk || rumor.kind !== RECEIPT_KIND) continue;
-        const signed = JSON.parse(rumor.content) as Event;
+        const parsed = JSON.parse(rumor.content) as Event | RecordPart;
+        if ("type" in parsed && parsed.type === PART_TYPE) {
+          if (parsed.id === id && wrap.pubkey === author) targets.push(wrap.id);
+          continue;
+        }
+        const signed = parsed as Event;
         if (!verifyEvent(signed) || signed.pubkey !== pk) continue;
         const receipt = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
         if (receipt.id !== id) continue;
@@ -63,10 +101,10 @@ export async function requestRelayDeletion(sk: Uint8Array, id: string, relays: s
   } finally { pool.close(relays); }
 }
 
-type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays" | "otsVerification" | "otsCheck" | "transcriptSyncedAt">;
+type PublicPayload = Omit<Receipt, "text" | "signedEvent" | "relays" | "otsVerification" | "otsCheck" | "transcriptSyncedAt" | "transcriptReadBack">;
 
 function payloadOf(r: Receipt): PublicPayload {
-  const { text: _t, signedEvent: _s, relays: _r, otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, ...rest } = r;
+  const { text: _t, signedEvent: _s, relays: _r, otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, transcriptReadBack: _b, ...rest } = r;
   return rest;
 }
 
@@ -92,26 +130,71 @@ async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
 }
 
-/** Gift-wrap the attestation to ourselves so relays see nothing but random noise. */
+/**
+ * Gift-wrap the attestation to ourselves so relays see nothing but random noise.
+ * Some relays answer "OK" yet never serve the event back (relay.damus.io does
+ * this for gift wraps), so a relay counts only once it returns every part.
+ */
 export async function publishAttestation(sk: Uint8Array, signed: Event, relays: string[]) {
-  const wrap = await createReceiptWrap(sk, signed);
+  const wraps = await createReceiptWraps(sk, signed);
   const pool = new SimplePool();
-  const results = await Promise.allSettled(
-    pool.publish(relays, wrap).map((p) => withTimeout(p, 8000)),
-  );
-  pool.close(relays);
-  return relays.filter((_, i) => results[i]?.status === "fulfilled");
+  try {
+    const accepted = await Promise.all(relays.map(async (relay) => {
+      for (const wrap of wraps) {
+        const [result] = await Promise.allSettled(pool.publish([relay], wrap).map((p) => withTimeout(p, 8000)));
+        if (result?.status !== "fulfilled") return false;
+      }
+      return true;
+    }));
+    const readable = await Promise.all(relays.map(async (relay, i) => {
+      if (!accepted[i]) return false;
+      const ids = new Set(wraps.map((w) => w.id));
+      const returned = await pool.querySync([relay], { ids: [...ids] }, { maxWait: 8000 }).catch(() => []);
+      for (const e of returned) ids.delete(e.id);
+      return ids.size === 0;
+    }));
+    return relays.filter((_, i) => readable[i]);
+  } finally { pool.close(relays); }
+}
+
+/** Relays return at most ~500 events per query; page back until nothing new arrives. */
+async function queryAll(pool: SimplePool, relays: string[], pk: string): Promise<Event[]> {
+  const seen = new Map<string, Event>();
+  let until: number | undefined;
+  for (let page = 0; page < 40; page++) {
+    const batch = await pool.querySync(relays, { kinds: [1059], "#p": [pk], limit: 500, ...(until !== undefined ? { until } : {}) }, { maxWait: 15000 });
+    let fresh = 0;
+    for (const e of batch) if (!seen.has(e.id)) { seen.set(e.id, e); fresh++; }
+    if (!fresh || batch.length < 500) break;
+    until = Math.min(...batch.map((e) => e.created_at));
+  }
+  return [...seen.values()];
 }
 
 export async function fetchAttestations(sk: Uint8Array, relays: string[], excluded: Set<string> = new Set()): Promise<Receipt[]> {
   const pk = getPublicKey(sk);
   const pool = new SimplePool();
   pool.trackRelays = true;
-  const wraps = await pool.querySync(relays, { kinds: [1059], "#p": [pk] }, { maxWait: 8000 });
-  pool.close(relays);
+  let wraps: Event[];
+  try { wraps = await queryAll(pool, relays, pk); } finally { pool.close(relays); }
   const conv = nip44.getConversationKey(sk, pk);
   const out = new Map<string, Receipt>();
   const deleted = new Set(excluded);
+  const parts = new Map<string, { count: number; data: Map<number, string>; sources: Map<number, Set<string>> }>();
+  const sourcesOf = (w: Event) => new Set([...(pool.seenOn.get(w.id) ?? [])].map((relay) => relay.url));
+  const accept = (signed: Event, sources: string[]) => {
+    if (!verifyEvent(signed) || signed.pubkey !== pk) return;
+    const { otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, transcriptReadBack: _b, ...payload } = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
+    const previous = out.get(payload.id);
+    const previousTime = previous?.signedEvent ? (JSON.parse(previous.signedEvent) as Event).created_at : -1;
+    const previousEdit = previous?.incidentUpdatedAt ?? 0;
+    const payloadEdit = payload.incidentUpdatedAt ?? 0;
+    // A transcript read back from a relay is confirmed; nothing needs re-sending.
+    const incoming = { ...payload, signedEvent: JSON.stringify(signed), ...(payload.transcript !== undefined ? { transcriptSyncedAt: payload.transcriptUpdatedAt ?? 0, transcriptReadBack: true } : {}) };
+    const keepPrevious = previous && (previousEdit > payloadEdit || (previousEdit === payloadEdit && previousTime > signed.created_at));
+    const newest = keepPrevious ? mergeTranscript(previous, incoming, true) : previous ? mergeTranscript(incoming, previous, true) : incoming;
+    out.set(payload.id, { ...newest, relays: [...new Set([...(previous?.relays ?? []), ...sources])] });
+  };
   for (const w of wraps) {
     try {
       if (!verifyEvent(w)) continue;
@@ -122,26 +205,33 @@ export async function fetchAttestations(sk: Uint8Array, relays: string[], exclud
         continue;
       }
       if (rumor.kind !== RECEIPT_KIND || rumor.pubkey !== pk) continue;
-      const signed = JSON.parse(rumor.content) as Event;
-      if (!verifyEvent(signed) || signed.pubkey !== pk) continue;
-      const { otsVerification: _v, otsCheck: _c, transcriptSyncedAt: _a, ...payload } = JSON.parse(nip44.decrypt(signed.content, conv)) as Receipt;
+      const parsed = JSON.parse(rumor.content) as Event | RecordPart;
+      if ("type" in parsed && parsed.type === PART_TYPE) {
+        if (!Number.isInteger(parsed.count) || parsed.count < 1 || parsed.count > 10000 || !Number.isInteger(parsed.index) || parsed.index < 0 || parsed.index >= parsed.count) continue;
+        const group = parts.get(parsed.event) ?? { count: parsed.count, data: new Map(), sources: new Map() };
+        if (group.count !== parsed.count) continue;
+        group.data.set(parsed.index, parsed.data);
+        group.sources.set(parsed.index, new Set([...(group.sources.get(parsed.index) ?? []), ...sourcesOf(w)]));
+        parts.set(parsed.event, group);
+        continue;
+      }
       // Relay locations are deliberately excluded from the encrypted payload;
       // record only the relays that actually returned this gift-wrap.
-      const sources = [...(pool.seenOn.get(w.id) ?? [])].map((relay) => relay.url);
-      const previous = out.get(payload.id);
-      const previousTime = previous?.signedEvent ? (JSON.parse(previous.signedEvent) as Event).created_at : -1;
-      const previousEdit = previous?.incidentUpdatedAt ?? 0;
-      const payloadEdit = payload.incidentUpdatedAt ?? 0;
-      const incoming = { ...payload, signedEvent: JSON.stringify(signed), ...(payload.transcript !== undefined ? { transcriptSyncedAt: payload.transcriptUpdatedAt ?? 0 } : {}) };
-      const keepPrevious = previous && (previousEdit > payloadEdit || (previousEdit === payloadEdit && previousTime > signed.created_at));
-      const newest = keepPrevious ? mergeTranscript(previous, incoming, true) : previous ? mergeTranscript(incoming, previous, true) : incoming;
-      out.set(payload.id, {
-        ...newest,
-        relays: [...new Set([...(previous?.relays ?? []), ...sources])],
-      });
+      accept(parsed as Event, [...sourcesOf(w)]);
     } catch {
       // not ours / corrupt
     }
+  }
+  for (const [eventId, group] of parts) {
+    if (group.data.size !== group.count) continue;
+    try {
+      const signed = JSON.parse(Array.from({ length: group.count }, (_, i) => group.data.get(i)).join("")) as Event;
+      if (signed.id !== eventId) continue;
+      // A relay holds the record only if it returned every part.
+      const sets = [...group.sources.values()];
+      const sources = [...(sets[0] ?? [])].filter((url) => sets.every((set) => set.has(url)));
+      accept(signed, sources);
+    } catch { /* incomplete or corrupt parts */ }
   }
   return [...out.values()].filter((receipt) => !deleted.has(receipt.id));
 }

@@ -63,6 +63,8 @@ export interface Receipt {
   transcriptUpdatedAt?: number;
   /** Local acknowledgement of the transcript revision accepted by a relay. Never published. */
   transcriptSyncedAt?: number;
+  /** Local: a relay returned that revision when read back, not just answered "OK". Never published. */
+  transcriptReadBack?: boolean;
   /** base64 .ots proof */
   otsB64?: string;
   /** Local verification only: never trust a remote claim of confirmation. */

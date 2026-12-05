@@ -131,7 +131,7 @@ interface VaultCtx {
   getFile: (r: Receipt) => Promise<Uint8Array | null>;
   getFileBlob: (r: Receipt) => Promise<Blob | null>;
   saveSettings: (s: Settings) => Promise<void>;
-  restore: () => Promise<number>;
+  restore: () => Promise<{ added: number; updated: number }>;
   search: (q: string) => string[] | null;
   exportNsec: () => string;
   wipe: () => Promise<void>;
@@ -672,12 +672,13 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const restore = useCallback(async () => {
-    if (!sk || !mk) return 0;
+    if (!sk || !mk) return { added: 0, updated: 0 };
     const d = await store();
     const encrypted = await d.get("meta", "deleted-receipts") as Uint8Array | undefined;
     const excluded = new Set(encrypted ? await decryptJson<string[]>(mk, encrypted) : []);
     const found = await fetchAttestations(sk, settings.relays, excluded);
     let n = 0;
+    let updated = 0;
     for (const r of found) {
       if (mk !== mkRef.current) break;
       const existing = receiptsRef.current.find((item) => item.id === r.id);
@@ -691,6 +692,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           ? { ...existing, incidentAt: r.incidentAt, incidentUpdatedAt: r.incidentUpdatedAt ?? 0 }
           : existing;
         const corrected = mergeTranscript(dated, r, true);
+        if (newProof || corrected.transcript !== existing.transcript || corrected.incidentAt !== existing.incidentAt) updated++;
         if (newProof && r.otsB64) {
           const { otsVerification: _v, otsCheck: _c, ...rest } = corrected;
           await putRecord({ ...rest, otsB64: r.otsB64, signedEvent: r.signedEvent ?? existing.signedEvent ?? "", relays }, mk);
@@ -702,7 +704,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       await putRecord(r, mk);
       n++;
     }
-    return n;
+    return { added: n, updated };
   }, [sk, mk, settings, receipts, putRecord]);
 
   const index = useMemo(() => {

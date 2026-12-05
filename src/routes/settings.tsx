@@ -66,8 +66,9 @@ function SettingsPage() {
           onClick={async () => {
             setRestoring(true);
             try {
-              const n = await v.restore();
-              toast.success(n ? `Restored ${n} receipts` : "Everything is already here");
+              const { added, updated } = await v.restore();
+              const parts = [added && `Restored ${added} receipt${added === 1 ? "" : "s"}`, updated && `updated ${updated} with newer transcripts, dates or proofs`].filter(Boolean);
+              toast.success(parts.length ? `${parts.join(", ")}.`.replace(/^u/, "U") : "Everything is already here");
             } catch {
               toast.error("Couldn't reach the relays");
             } finally {
